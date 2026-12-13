@@ -121,6 +121,10 @@ class DesktopApp:
         self.root.geometry("1120x740")
         self.root.minsize(900, 620)
         self.root.configure(bg=BG)
+        icon_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "assets" / "jarvis-icon.png"
+        if icon_path.exists():
+            self._window_icon = tk.PhotoImage(file=str(icon_path))
+            self.root.iconphoto(True, self._window_icon)
         self._set_style()
         self.status = tk.StringVar(value="Pokrećem lokalni servis…")
         self._build_layout()
