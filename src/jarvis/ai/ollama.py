@@ -1,5 +1,7 @@
 import httpx
+
 from jarvis.config import settings
+
 
 class OllamaError(RuntimeError):
     pass

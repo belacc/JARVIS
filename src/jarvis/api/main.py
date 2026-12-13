@@ -1,20 +1,25 @@
-from contextlib import asynccontextmanager
-from uuid import uuid4
-from datetime import datetime, timezone
 import hashlib
 import json
-from fastapi import FastAPI, Depends, HTTPException
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, HTTPException
 from sqlmodel import Session, select
 
+from jarvis.agent.planner import Planner
+from jarvis.ai.ollama import OllamaClient, OllamaError
 from jarvis.config import settings
 from jarvis.db import create_db_and_tables, get_session
-from jarvis.models import AuditEvent, Task, Approval, TaskStatus
+from jarvis.models import Approval, AuditEvent, Task, TaskStatus
 from jarvis.schemas import (
-    ChatRequest, ChatResponse, TaskCreate, TaskRead,
-    ApprovalDecision, ApprovalRead
+    ApprovalDecision,
+    ApprovalRead,
+    ChatRequest,
+    ChatResponse,
+    TaskCreate,
+    TaskRead,
 )
-from jarvis.ai.ollama import OllamaClient, OllamaError
-from jarvis.agent.planner import Planner
 
 ollama = OllamaClient()
 planner = Planner()
@@ -78,7 +83,7 @@ def request_approval(task_id: str, session: Session = Depends(get_session)):
         action_fingerprint=fingerprint,
     )
     task.status = TaskStatus.awaiting_approval
-    task.updated_at = datetime.now(timezone.utc)
+    task.updated_at = datetime.now(UTC)
     session.add(approval)
     session.add(AuditEvent(
         id=str(uuid4()), event_type="approval_requested", task_id=task_id,
@@ -102,11 +107,11 @@ def decide_approval(
         raise HTTPException(status_code=409, detail="Approval already decided")
 
     approval.status = "approved" if body.approved else "rejected"
-    approval.decided_at = datetime.now(timezone.utc)
+    approval.decided_at = datetime.now(UTC)
     task = session.get(Task, approval.task_id)
     if task:
         task.status = TaskStatus.approved if body.approved else TaskStatus.rejected
-        task.updated_at = datetime.now(timezone.utc)
+        task.updated_at = datetime.now(UTC)
         session.add(task)
 
     session.add(approval)

@@ -10,12 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox
 from urllib.request import Request, urlopen
 
@@ -48,7 +48,7 @@ def _request_json(url: str) -> dict | list:
     try:
         with urlopen(Request(url, headers=_headers()), timeout=20) as response:
             return json.loads(response.read().decode("utf-8"))
-    except Exception as exc:  # noqa: BLE001 - convert network failures to app-level error
+    except Exception as exc:
         raise UpdateError("GitHub update check failed") from exc
 
 
@@ -75,10 +75,12 @@ def download_update(release: dict, target: Path) -> Path:
     if not asset or not asset.get("browser_download_url"):
         raise UpdateError("Release does not contain the configured executable")
     temporary = target.with_suffix(target.suffix + ".new")
-    with urlopen(Request(asset["browser_download_url"], headers=_headers()), timeout=120) as source:
-        with temporary.open("wb") as destination:
-            while chunk := source.read(1024 * 1024):
-                destination.write(chunk)
+    with (
+        urlopen(Request(asset["browser_download_url"], headers=_headers()), timeout=120) as source,
+        temporary.open("wb") as destination,
+    ):
+        while chunk := source.read(1024 * 1024):
+            destination.write(chunk)
     digest = asset.get("digest", "")
     if digest.startswith("sha256:"):
         actual = hashlib.sha256(temporary.read_bytes()).hexdigest()
@@ -130,7 +132,8 @@ class DesktopApp:
                 release, available = check_for_update()
                 self.root.after(0, lambda: self._update_result(release, available))
             except UpdateError as exc:
-                self.root.after(0, lambda: self.status.set(str(exc)))
+                error = str(exc)
+                self.root.after(0, lambda error=error: self.status.set(error))
 
         threading.Thread(target=worker, daemon=True).start()
 

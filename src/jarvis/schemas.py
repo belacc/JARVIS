@@ -1,7 +1,10 @@
-from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Any
+
+from pydantic import BaseModel, Field
+
 from jarvis.models import TaskStatus
+
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)

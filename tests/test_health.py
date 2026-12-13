@@ -1,8 +1,10 @@
 from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
 from jarvis.api.main import app
 from jarvis.db import engine
 from jarvis.models import AuditEvent
-from sqlmodel import Session, select
+
 
 def test_health():
     with TestClient(app) as client:

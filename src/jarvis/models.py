@@ -1,10 +1,12 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
-from sqlmodel import SQLModel, Field, Column, JSON
+
+from sqlmodel import JSON, Column, Field, SQLModel
+
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 class TaskStatus(str, Enum):
     received = "received"
