@@ -23,7 +23,8 @@ from jarvis.build_info import BUILD_TAG
 
 APP_NAME = "JARVIS"
 APP_VERSION = os.getenv("JARVIS_VERSION", "0.1.0")
-REPOSITORY = os.getenv("JARVIS_GITHUB_REPOSITORY", "")
+REPOSITORY = os.getenv("JARVIS_GITHUB_REPOSITORY", "belacc/JARVIS")
+API_URL = os.getenv("JARVIS_API_URL", "http://127.0.0.1:8000")
 ASSET_NAME = os.getenv("JARVIS_UPDATE_ASSET", "JARVIS.exe")
 API_BASE = "https://api.github.com"
 
@@ -50,6 +51,34 @@ def _request_json(url: str) -> dict | list:
             return json.loads(response.read().decode("utf-8"))
     except Exception as exc:
         raise UpdateError("GitHub update check failed") from exc
+
+
+def send_chat(message: str) -> str:
+    payload = json.dumps({"message": message}).encode("utf-8")
+    request = Request(
+        f"{API_URL}/api/v1/chat",
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "JARVIS-desktop"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=120) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            return str(data["reply"])
+    except Exception as exc:
+        raise UpdateError("Lokalni JARVIS API nije dostupan") from exc
+
+
+def start_local_api() -> None:
+    try:
+        import uvicorn
+
+        from jarvis.api.main import app
+
+        uvicorn.run(app, host="127.0.0.1", port=8000, log_level="error")
+    except Exception:  # noqa: BLE001 - API startup must not block the desktop shell
+        # The UI remains usable for update checks even if the API cannot bind.
+        return
 
 
 def latest_release() -> dict:
@@ -110,15 +139,55 @@ def check_for_update() -> tuple[dict, bool]:
 
 class DesktopApp:
     def __init__(self) -> None:
+        threading.Thread(target=start_local_api, daemon=True).start()
         self.root = tk.Tk()
         self.root.title(APP_NAME)
-        self.root.geometry("520x260")
-        self.status = tk.StringVar(value=f"JARVIS {APP_VERSION}")
-        tk.Label(self.root, text="JARVIS", font=("Segoe UI", 24, "bold")).pack(pady=(28, 8))
-        tk.Label(self.root, textvariable=self.status, wraplength=460).pack(pady=8)
-        tk.Button(self.root, text="Provjeri update", command=self.check_update).pack(pady=12)
+        self.root.geometry("760x560")
+        self.root.minsize(600, 420)
+        self.status = tk.StringVar(value=f"JARVIS {APP_VERSION} · spreman")
+        tk.Label(self.root, text="JARVIS", font=("Segoe UI", 24, "bold")).pack(pady=(18, 4))
+        tk.Label(self.root, textvariable=self.status, wraplength=680).pack(pady=(0, 10))
+
+        self.chat = tk.Text(self.root, state="disabled", wrap="word", font=("Segoe UI", 11))
+        self.chat.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        self.chat_input = tk.Entry(self.root, font=("Segoe UI", 11))
+        self.chat_input.pack(fill="x", padx=18, pady=(0, 8))
+        self.chat_input.bind("<Return>", lambda _event: self.send_message())
+        controls = tk.Frame(self.root)
+        controls.pack(fill="x", padx=18, pady=(0, 16))
+        tk.Button(controls, text="Pošalji", command=self.send_message).pack(side="left")
+        tk.Button(controls, text="Provjeri update", command=self.check_update).pack(side="right")
+        self._append_chat("JARVIS", "Pozdrav. Lokalni assistant je spreman.")
         self.root.after(1500, self.check_update)
         self.root.after(300_000, self._periodic_check)
+
+    def _append_chat(self, speaker: str, message: str) -> None:
+        self.chat.configure(state="normal")
+        self.chat.insert("end", f"{speaker}: {message}\n\n")
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+    def send_message(self) -> None:
+        message = self.chat_input.get().strip()
+        if not message:
+            return
+        self.chat_input.delete(0, "end")
+        self._append_chat("Ti", message)
+        self.status.set("JARVIS obrađuje poruku...")
+
+        def worker() -> None:
+            try:
+                reply = send_chat(message)
+                self.root.after(0, lambda: self._chat_result(reply))
+            except UpdateError as exc:
+                error = str(exc)
+                self.root.after(0, lambda error=error: self._chat_result(error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _chat_result(self, reply: str) -> None:
+        self._append_chat("JARVIS", reply)
+        self.status.set(f"JARVIS {APP_VERSION} · spreman")
 
     def _periodic_check(self) -> None:
         self.check_update()
