@@ -5,10 +5,10 @@
 - M0 repository inspection and architecture baseline.
 - M1 validated settings, SQLite initialization, task/approval API, and audit
   events for lifecycle mutations.
+- M2 provider interface and model router, with Ollama as the initial provider.
 
 ## Known limitations
 
-- Ollama is not yet behind a provider/router interface.
 - No real tool execution is enabled.
 - Authentication, migrations, and production PostgreSQL setup are pending.
 

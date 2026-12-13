@@ -8,6 +8,7 @@ class OllamaError(RuntimeError):
 
 class OllamaClient:
     def __init__(self) -> None:
+        self.name = "ollama"
         self.base_url = settings.ollama_base_url.rstrip("/")
         self.model = settings.ollama_model
 

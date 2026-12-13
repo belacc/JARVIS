@@ -9,6 +9,7 @@ from sqlmodel import Session, select
 
 from jarvis.agent.planner import Planner
 from jarvis.ai.ollama import OllamaClient, OllamaError
+from jarvis.ai.router import ModelRouter
 from jarvis.config import settings
 from jarvis.db import create_db_and_tables, get_session
 from jarvis.models import Approval, AuditEvent, Task, TaskStatus
@@ -22,6 +23,7 @@ from jarvis.schemas import (
 )
 
 ollama = OllamaClient()
+model_router = ModelRouter({ollama.name: ollama}, default_provider=ollama.name)
 planner = Planner()
 
 @asynccontextmanager
@@ -38,10 +40,10 @@ async def health():
 @app.post("/api/v1/chat", response_model=ChatResponse)
 async def chat(body: ChatRequest):
     try:
-        reply = await ollama.chat(body.message)
+        reply = await model_router.chat(body.message)
     except OllamaError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return ChatResponse(reply=reply, model=ollama.model)
+    return ChatResponse(reply=reply, model=model_router.get().model)
 
 @app.post("/api/v1/tasks", response_model=TaskRead)
 def create_task(body: TaskCreate, session: Session = Depends(get_session)):
