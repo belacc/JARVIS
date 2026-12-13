@@ -6,6 +6,8 @@
 - M1 validated settings, SQLite initialization, task/approval API, and audit
   events for lifecycle mutations.
 - M2 provider interface and model router, with Ollama as the initial provider.
+- M3 structured local-model plan generation and validation; task approval
+  requests, decisions, and audit trail are available in the desktop UI.
 
 ## Known limitations
 
@@ -15,8 +17,7 @@
 ## Verification
 
 - Python syntax compilation: passed with the available Blender Python runtime.
-- pytest and ruff: not run because a usable Python 3.11 runtime is not
-  installed/available on this machine.
+- Python 3.11.9: `pytest` passed (11 tests); Ruff passed.
 
 ## Desktop updater
 
@@ -30,5 +31,9 @@ five minutes. The installer is per-user and does not need administrator access.
 
 - Dashboard displays API availability and the saved-task count.
 - Tasks can be created and listed from the desktop app through the local API.
-- Task creation stores a plan only; it does not execute actions.
+- Task creation generates a structured local-model plan and stores it; it does
+  not execute actions.
+- Users can review plans, request approval, and record approval or rejection.
+- Approval currently confirms the plan snapshot only; tool execution remains
+  disabled.
 - Project, memory, and tools navigation remains disabled until implemented.

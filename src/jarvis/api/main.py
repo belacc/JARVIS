@@ -46,12 +46,22 @@ async def chat(body: ChatRequest):
     return ChatResponse(reply=reply, model=model_router.get().model)
 
 @app.post("/api/v1/tasks", response_model=TaskRead)
-def create_task(body: TaskCreate, session: Session = Depends(get_session)):
+async def create_task(body: TaskCreate, session: Session = Depends(get_session)):
+    if body.plan:
+        plan = body.plan
+    else:
+        try:
+            raw_plan = await ollama.create_plan(body.description)
+            plan = planner.parse_plan(raw_plan).steps
+        except OllamaError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=502, detail="Model returned an invalid plan") from exc
     task_id = str(uuid4())
     task = Task(
         id=task_id,
         description=body.description,
-        plan=body.plan or planner.draft(body.description).steps,
+        plan=plan,
         status=TaskStatus.planned,
     )
     session.add(task)
@@ -67,11 +77,23 @@ def create_task(body: TaskCreate, session: Session = Depends(get_session)):
 def list_tasks(session: Session = Depends(get_session)):
     return session.exec(select(Task).order_by(Task.created_at.desc())).all()
 
+@app.get("/api/v1/tasks/{task_id}/approvals", response_model=list[ApprovalRead])
+def list_task_approvals(task_id: str, session: Session = Depends(get_session)):
+    if not session.get(Task, task_id):
+        raise HTTPException(status_code=404, detail="Task not found")
+    return session.exec(
+        select(Approval).where(Approval.task_id == task_id).order_by(Approval.created_at.desc())
+    ).all()
+
 @app.post("/api/v1/tasks/{task_id}/request-approval", response_model=ApprovalRead)
 def request_approval(task_id: str, session: Session = Depends(get_session)):
     task = session.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if task.status == TaskStatus.awaiting_approval:
+        raise HTTPException(status_code=409, detail="Task already has a pending approval")
+    if task.status in {TaskStatus.approved, TaskStatus.rejected, TaskStatus.completed}:
+        raise HTTPException(status_code=409, detail="Task is already decided")
     action_args = {"plan": task.plan}
     fingerprint = hashlib.sha256(json.dumps(
         {"action_name": "review_task_plan", "action_args": action_args},

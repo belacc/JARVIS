@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
@@ -16,7 +16,9 @@ class ChatResponse(BaseModel):
 
 class TaskCreate(BaseModel):
     description: str = Field(min_length=1, max_length=4000)
-    plan: list[str] = Field(default_factory=list)
+    plan: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(
+        default_factory=list, max_length=12
+    )
 
 class TaskRead(BaseModel):
     id: str

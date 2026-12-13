@@ -1,5 +1,18 @@
 from dataclasses import dataclass
 
+from pydantic import BaseModel, Field
+
+
+class PlanDraft(BaseModel):
+    summary: str = Field(min_length=1, max_length=500)
+    steps: list[str] = Field(min_length=1, max_length=12)
+
+    @classmethod
+    def validate_steps(cls, steps: list[str]) -> list[str]:
+        if any(not step.strip() or len(step) > 500 for step in steps):
+            raise ValueError("Plan steps must be non-empty and at most 500 characters")
+        return [step.strip() for step in steps]
+
 
 @dataclass
 class ProposedPlan:
@@ -7,19 +20,10 @@ class ProposedPlan:
     steps: list[str]
 
 class Planner:
-    """Initial deterministic planner placeholder.
+    """Validate structured, local-model plans before persisting them."""
 
-    Next milestone: ask the local model for schema-constrained JSON plans,
-    then validate every step against registered capabilities.
-    """
-    def draft(self, request: str) -> ProposedPlan:
-        return ProposedPlan(
-            summary=f"Plan for: {request}",
-            steps=[
-                "Clarify the expected outcome and constraints",
-                "Identify the required project context and permitted tools",
-                "Prepare a proposed action list for user review",
-                "Execute only individually approved, allow-listed actions",
-                "Verify results and report what changed",
-            ],
-        )
+    @staticmethod
+    def parse_plan(raw: str) -> ProposedPlan:
+        draft = PlanDraft.model_validate_json(raw)
+        steps = PlanDraft.validate_steps(draft.steps)
+        return ProposedPlan(summary=draft.summary.strip(), steps=steps)

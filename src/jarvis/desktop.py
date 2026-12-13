@@ -87,7 +87,42 @@ def create_task(description: str) -> dict:
         with urlopen(request, timeout=10) as response:
             return json.loads(response.read().decode("utf-8"))
     except Exception as exc:
-        raise UpdateError("Nije moguće kreirati task.") from exc
+        detail = getattr(exc, "read", lambda: b"")()
+        try:
+            message = json.loads(detail.decode("utf-8")).get("detail", "Nije moguće kreirati task.")
+        except (ValueError, AttributeError):
+            message = "Nije moguće kreirati task."
+        raise UpdateError(message) from exc
+
+
+def get_task_approvals(task_id: str) -> list[dict]:
+    try:
+        with urlopen(f"{API_URL}/api/v1/tasks/{task_id}/approvals", timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Nije moguće učitati approval zahtjeve.") from exc
+
+
+def request_task_approval(task_id: str) -> dict:
+    request = Request(f"{API_URL}/api/v1/tasks/{task_id}/request-approval", method="POST")
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Nije moguće zatražiti approval.") from exc
+
+
+def decide_task_approval(approval_id: str, approved: bool) -> dict:
+    payload = json.dumps({"approved": approved}).encode("utf-8")
+    request = Request(
+        f"{API_URL}/api/v1/approvals/{approval_id}/decision", data=payload,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Odluka o approval zahtjevu nije sačuvana.") from exc
 
 
 def start_local_api() -> None:
@@ -243,6 +278,13 @@ class DesktopApp:
                                     selectbackground=ACCENT, relief="flat",
                                     font=("Segoe UI", 9), activestyle="none")
         self.task_list.pack(fill="x", pady=(0, 13))
+        self.task_list.bind("<Double-Button-1>", lambda _event: self.open_selected_task())
+        task_actions = ttk.Frame(main)
+        task_actions.pack(fill="x", pady=(0, 10))
+        ttk.Button(task_actions, text="Pregled plana", command=self.open_selected_task).pack(
+            side="left"
+        )
+        ttk.Button(task_actions, text="Osvježi", command=self.refresh_tasks).pack(side="right")
         self.task_list.insert("end", "Učitavam taskove…")
         ttk.Label(main, text="Razgovor", style="Section.TLabel").pack(anchor="w", pady=(0, 9))
         chat_wrap = tk.Frame(main, bg=PANEL, padx=1, pady=1)
@@ -338,12 +380,115 @@ class DesktopApp:
             self.task_list.insert("end", error)
             return
         self.card_values["ZADACI"].configure(text=str(len(tasks)))
+        self.tasks = tasks
         if not tasks:
             self.task_list.insert("end", "Još nema taskova — napravi prvi plan.")
             return
         for task in tasks[:3]:
             description = task["description"].replace("\n", " ")
             self.task_list.insert("end", f"{task['status'].upper()}  ·  {description[:100]}")
+
+    def open_selected_task(self) -> None:
+        selection = self.task_list.curselection()
+        if not selection:
+            self.status.set("Izaberi task iz liste pa otvori pregled.")
+            return
+        index = selection[0]
+        if not hasattr(self, "tasks") or index >= len(self.tasks):
+            return
+        task = self.tasks[index]
+        window = tk.Toplevel(self.root)
+        window.title("Pregled taska")
+        window.configure(bg=BG)
+        window.geometry("620x520")
+        window.transient(self.root)
+        body = tk.Frame(window, bg=BG, padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text=task["description"], bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 15), wraplength=560, justify="left").pack(anchor="w")
+        tk.Label(body, text=f"Status: {task['status']}  ·  Plan predložen JARVIS-om",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 14))
+        tk.Label(body, text="Koraci plana", bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 10)).pack(anchor="w", pady=(0, 6))
+        plan = tk.Text(body, height=11, wrap="word", bg=PANEL, fg=TEXT,
+                       relief="flat", padx=12, pady=10, font=("Segoe UI", 10))
+        plan.pack(fill="both", expand=True)
+        for number, step in enumerate(task["plan"], start=1):
+            plan.insert("end", f"{number}. {step}\n\n")
+        plan.configure(state="disabled")
+        note = tk.Label(body, text="Approval potvrđuje plan. Ne pokreće nikakve alate.",
+                        bg=BG, fg="#e9bb70", font=("Segoe UI", 9))
+        note.pack(anchor="w", pady=(10, 8))
+        controls = tk.Frame(body, bg=BG)
+        controls.pack(fill="x")
+        if task["status"] == "planned":
+            ttk.Button(controls, text="Zatraži approval",
+                       command=lambda: self._request_approval(task, window)).pack(side="left")
+        if task["status"] == "awaiting_approval":
+            ttk.Button(controls, text="Učitaj odluku",
+                       command=lambda: self._load_pending_approval(task, window)).pack(side="left")
+        ttk.Button(controls, text="Zatvori", command=window.destroy).pack(side="right")
+
+    def _request_approval(self, task: dict, window: tk.Toplevel) -> None:
+        if not messagebox.askyesno(
+            "Potvrdi plan", "Zatražiti approval za prikazani plan? Ovo ne izvršava plan.",
+            parent=window,
+        ):
+            return
+
+        def worker() -> None:
+            try:
+                request_task_approval(task["id"])
+                result = "Approval zahtjev je kreiran."
+            except UpdateError as exc:
+                result = str(exc)
+            self.root.after(0, lambda: self._approval_done(result, window))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _load_pending_approval(self, task: dict, window: tk.Toplevel) -> None:
+        def worker() -> None:
+            try:
+                approvals = get_task_approvals(task["id"])
+                approval = next((item for item in approvals if item["status"] == "pending"), None)
+                error = None if approval else "Za ovaj task nema otvorenog approval zahtjeva."
+            except UpdateError as exc:
+                approval, error = None, str(exc)
+            self.root.after(0, lambda: self._show_pending_approval(approval, error, task, window))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_pending_approval(
+        self, approval: dict | None, error: str | None, task: dict, window: tk.Toplevel
+    ) -> None:
+        if error:
+            messagebox.showerror("Approval", error, parent=window)
+            return
+        assert approval is not None
+        decision = messagebox.askyesnocancel(
+            "Odluka o planu",
+            "Da = odobri plan\nNe = odbij plan\nOdustani = bez promjene\n\n"
+            "Odobrenje samo bilježi odluku. Alati se ne izvršavaju.",
+            parent=window,
+        )
+        if decision is None:
+            return
+        approved = decision
+
+        def worker() -> None:
+            try:
+                decide_task_approval(approval["id"], approved)
+                result = "Plan je odobren." if approved else "Plan je odbijen."
+            except UpdateError as exc:
+                result = str(exc)
+            self.root.after(0, lambda: self._approval_done(result, window))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _approval_done(self, result: str, window: tk.Toplevel) -> None:
+        self.status.set(result)
+        window.destroy()
+        self.refresh_tasks()
 
     def focus_tasks(self) -> None:
         self.task_list.focus_set()

@@ -3,7 +3,7 @@
 - [x] M0: repository inspection and architecture baseline
 - [x] M1: configuration, database, task/approval API, and audit events
 - [x] M2: model-provider abstraction and local-model routing
-- [ ] M3: schema-constrained planning and tool validation
+- [~] M3: schema-constrained planning implemented; tool validation pending
 - [ ] M4: orchestration, execution, verification, and cancellation
 - [ ] M5: persistent memory and project context
 - [ ] M6: restricted Windows tools and isolated execution
