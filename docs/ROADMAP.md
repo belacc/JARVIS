@@ -2,7 +2,12 @@
 
 - [x] M0: repository inspection and architecture baseline
 - [x] M1: configuration, database, task/approval API, and audit events
-- [ ] M2: model-provider abstraction and validated local-model routing
+- [x] M2: model-provider abstraction and local-model routing
 - [ ] M3: schema-constrained planning and tool validation
 - [ ] M4: orchestration, execution, verification, and cancellation
-- [ ] M5+: memory, restricted Windows tools, desktop, gateway, integrations, SDK
+- [ ] M5: persistent memory and project context
+- [ ] M6: restricted Windows tools and isolated execution
+- [ ] M7: desktop dashboard and task management
+- [ ] M8: secure cloud gateway
+- [ ] M9: messaging and voice integrations
+- [ ] M10: public SDK and plugin ecosystem

@@ -25,3 +25,10 @@ The GitHub Actions workflow builds a folder-based application and packages it
 as `JARVIS-Setup.exe` with Inno Setup. Each push to `main` publishes that setup
 file as a GitHub Release asset. The app checks releases on startup and every
 five minutes. The installer is per-user and does not need administrator access.
+
+## Desktop dashboard
+
+- Dashboard displays API availability and the saved-task count.
+- Tasks can be created and listed from the desktop app through the local API.
+- Task creation stores a plan only; it does not execute actions.
+- Project, memory, and tools navigation remains disabled until implemented.

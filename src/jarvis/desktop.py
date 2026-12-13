@@ -10,7 +10,7 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 from urllib.request import Request, urlopen
 
 from jarvis.build_info import BUILD_TAG
@@ -69,6 +69,27 @@ def send_chat(message: str) -> str:
         raise UpdateError("JARVIS servis nije dostupan. Provjeri da li Ollama radi.") from exc
 
 
+def get_tasks() -> list[dict]:
+    try:
+        with urlopen(f"{API_URL}/api/v1/tasks", timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Task servis trenutno nije dostupan.") from exc
+
+
+def create_task(description: str) -> dict:
+    payload = json.dumps({"description": description}).encode("utf-8")
+    request = Request(
+        f"{API_URL}/api/v1/tasks", data=payload,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Nije moguće kreirati task.") from exc
+
+
 def start_local_api() -> None:
     try:
         import uvicorn
@@ -97,7 +118,7 @@ def download_update(release: dict, target: Path) -> Path:
     asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET_NAME), None)
     if not asset or not asset.get("browser_download_url"):
         raise UpdateError("Izdanje nema instalacijsku datoteku.")
-    temporary = target.with_suffix(target.suffix + ".new")
+    temporary = target.with_name("JARVIS-Setup.new.exe")
     with (
         urlopen(Request(asset["browser_download_url"], headers=_headers()), timeout=120) as source,
         temporary.open("wb") as destination,
@@ -129,6 +150,7 @@ class DesktopApp:
         self.status = tk.StringVar(value="Pokrećem lokalni servis…")
         self._build_layout()
         self.root.after(1400, self.check_api)
+        self.root.after(1600, self.refresh_tasks)
         self.root.after(2500, self.check_update)
         self.root.after(300_000, self._periodic_check)
 
@@ -162,14 +184,18 @@ class DesktopApp:
                  font=("Segoe UI Semibold", 18)).pack(anchor="w", padx=22, pady=(26, 4))
         tk.Label(nav, text="PERSONAL AI ASSISTANT", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 8)).pack(anchor="w", padx=24, pady=(0, 28))
-        for title in ("◈   Novi razgovor", "◷   Historija", "▦   Projekti"):
-            ttk.Button(nav, text=title, style="Nav.TButton",
-                       command=lambda: self._append_message("JARVIS", "Ovaj dio interfejsa uskoro dolazi.")
-                       ).pack(fill="x", padx=12, pady=2)
+        ttk.Button(nav, text="◈   Command Center", style="Nav.TButton",
+                   command=lambda: self.chat_input.focus_set()).pack(fill="x", padx=12, pady=2)
+        ttk.Button(nav, text="◷   Zadaci", style="Nav.TButton",
+                   command=self.focus_tasks).pack(fill="x", padx=12, pady=2)
+        for title in ("▦   Projekti", "▤   Memorija", "⌘   Alati"):
+            ttk.Button(nav, text=title, style="Nav.TButton", state="disabled").pack(
+                fill="x", padx=12, pady=2
+            )
         tk.Frame(nav, bg="#26324a", height=1).pack(fill="x", padx=18, pady=20)
         tk.Label(nav, text="RADNI PROSTOR", bg=PANEL, fg=MUTED,
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=24, pady=(0, 8))
-        ttk.Button(nav, text="⚙   Postavke", style="Nav.TButton",
+        ttk.Button(nav, text="⚙   Provjeri ažuriranja", style="Nav.TButton",
                    command=self.check_update).pack(fill="x", padx=12, pady=2)
         bottom = tk.Frame(nav, bg=PANEL)
         bottom.pack(side="bottom", fill="x", padx=20, pady=20)
@@ -191,21 +217,33 @@ class DesktopApp:
         self.update_button.pack(side="right", anchor="n", pady=5)
 
         cards = ttk.Frame(main)
-        cards.pack(fill="x", pady=(0, 20))
+        cards.pack(fill="x", pady=(0, 12))
+        self.card_values: dict[str, tk.Label] = {}
         for label, value, note in (
-            ("STATUS", "Spreman", "Lokalna aplikacija"),
-            ("MODEL", "Ollama", "Lokalni AI provider"),
-            ("VERZIJA", APP_VERSION, "JARVIS desktop"),
+            ("SISTEM", "Provjera…", "Lokalni API"),
+            ("AI MODEL", "Ollama", "Odgovor čeka lokalni model"),
+            ("ZADACI", "0", "Sačuvani planovi"),
         ):
             card = tk.Frame(cards, bg=PANEL, padx=16, pady=13)
             card.pack(side="left", fill="x", expand=True, padx=(0, 10))
             tk.Label(card, text=label, bg=PANEL, fg=MUTED,
                      font=("Segoe UI Semibold", 8)).pack(anchor="w")
-            tk.Label(card, text=value, bg=PANEL, fg=TEXT,
-                     font=("Segoe UI Semibold", 14)).pack(anchor="w", pady=(5, 1))
+            value_label = tk.Label(card, text=value, bg=PANEL, fg=TEXT,
+                                   font=("Segoe UI Semibold", 14))
+            value_label.pack(anchor="w", pady=(5, 1))
+            self.card_values[label] = value_label
             tk.Label(card, text=note, bg=PANEL, fg=MUTED,
                      font=("Segoe UI", 8)).pack(anchor="w")
 
+        task_header = ttk.Frame(main)
+        task_header.pack(fill="x", pady=(0, 7))
+        ttk.Label(task_header, text="Zadaci", style="Section.TLabel").pack(side="left")
+        ttk.Button(task_header, text="＋ Novi task", command=self.new_task).pack(side="right")
+        self.task_list = tk.Listbox(main, height=3, bg=PANEL, fg=TEXT,
+                                    selectbackground=ACCENT, relief="flat",
+                                    font=("Segoe UI", 9), activestyle="none")
+        self.task_list.pack(fill="x", pady=(0, 13))
+        self.task_list.insert("end", "Učitavam taskove…")
         ttk.Label(main, text="Razgovor", style="Section.TLabel").pack(anchor="w", pady=(0, 9))
         chat_wrap = tk.Frame(main, bg=PANEL, padx=1, pady=1)
         chat_wrap.pack(fill="both", expand=True)
@@ -272,9 +310,66 @@ class DesktopApp:
             except Exception:  # noqa: BLE001 - health probe reports offline on connection errors
                 online = False
             label = "Servis je spreman" if online else "Servis se pokreće"
-            self.root.after(0, lambda: self.status.set(label))
+            self.root.after(0, lambda: self._set_api_status(label, online))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _set_api_status(self, label: str, online: bool) -> None:
+        self.status.set(label)
+        self.card_values["SISTEM"].configure(
+            text="Online" if online else "Offline", fg=GREEN if online else "#ff7887"
+        )
+        self.root.after(15_000, self.check_api)
+
+    def refresh_tasks(self) -> None:
+        def worker() -> None:
+            try:
+                tasks = get_tasks()
+                error = None
+            except UpdateError as exc:
+                tasks, error = [], str(exc)
+            self.root.after(0, lambda: self._show_tasks(tasks, error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_tasks(self, tasks: list[dict], error: str | None) -> None:
+        self.task_list.delete(0, "end")
+        if error:
+            self.task_list.insert("end", error)
+            return
+        self.card_values["ZADACI"].configure(text=str(len(tasks)))
+        if not tasks:
+            self.task_list.insert("end", "Još nema taskova — napravi prvi plan.")
+            return
+        for task in tasks[:3]:
+            description = task["description"].replace("\n", " ")
+            self.task_list.insert("end", f"{task['status'].upper()}  ·  {description[:100]}")
+
+    def focus_tasks(self) -> None:
+        self.task_list.focus_set()
+        self.refresh_tasks()
+
+    def new_task(self) -> None:
+        description = simpledialog.askstring(
+            "Novi task", "Šta želiš da JARVIS isplanira?", parent=self.root
+        )
+        if not description or not description.strip():
+            return
+        self.status.set("Čuvam task…")
+
+        def worker() -> None:
+            try:
+                task = create_task(description.strip())
+                message = f"Task je sačuvan kao plan ({task['status']}); nije izvršen."
+            except UpdateError as exc:
+                message = str(exc)
+            self.root.after(0, lambda: self._task_created(message))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _task_created(self, message: str) -> None:
+        self.status.set(message)
+        self.refresh_tasks()
 
     def _periodic_check(self) -> None:
         self.check_update()
