@@ -17,13 +17,17 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install build dependencies
-        run: python -m pip install --upgrade pip pyinstaller
+        run: python -m pip install --upgrade pip . pyinstaller
       - name: Embed build identifier
         shell: powershell
         run: (Get-Content src/jarvis/build_info.py) -replace 'development', 'build-${{ github.run_number }}' | Set-Content src/jarvis/build_info.py
       - name: Build executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name JARVIS src/jarvis/desktop.py
+        run: pyinstaller --noconfirm --clean --onedir --windowed --name JARVIS src/jarvis/desktop.py
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\JARVIS.iss'
       - name: Publish release for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" dist/JARVIS.exe --target "${{ github.sha }}" --title "JARVIS build ${{ github.run_number }}" --notes "Automatic build for commit ${{ github.sha }}"
+        run: gh release create "build-${{ github.run_number }}" dist/JARVIS-Setup.exe --target "${{ github.sha }}" --title "JARVIS build ${{ github.run_number }}" --notes "Automatic Windows installer for commit ${{ github.sha }}"

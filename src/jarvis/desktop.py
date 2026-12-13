@@ -1,9 +1,4 @@
-"""Small Windows desktop shell with a safe GitHub Release updater.
-
-The updater downloads only the configured release asset, verifies GitHub's
-published SHA-256 digest when available, then uses a short-lived helper script
-to replace the executable after this process exits.
-"""
+"""JARVIS Windows desktop application and GitHub release updater."""
 
 from __future__ import annotations
 
@@ -12,11 +7,10 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from urllib.request import Request, urlopen
 
 from jarvis.build_info import BUILD_TAG
@@ -25,8 +19,15 @@ APP_NAME = "JARVIS"
 APP_VERSION = os.getenv("JARVIS_VERSION", "0.1.0")
 REPOSITORY = os.getenv("JARVIS_GITHUB_REPOSITORY", "belacc/JARVIS")
 API_URL = os.getenv("JARVIS_API_URL", "http://127.0.0.1:8000")
-ASSET_NAME = os.getenv("JARVIS_UPDATE_ASSET", "JARVIS.exe")
+ASSET_NAME = os.getenv("JARVIS_UPDATE_ASSET", "JARVIS-Setup.exe")
 API_BASE = "https://api.github.com"
+BG = "#0b1020"
+PANEL = "#111a2e"
+PANEL_LIGHT = "#18243b"
+TEXT = "#edf2ff"
+MUTED = "#91a0bd"
+ACCENT = "#6c8cff"
+GREEN = "#48d6a2"
 
 
 class UpdateError(RuntimeError):
@@ -50,7 +51,7 @@ def _request_json(url: str) -> dict | list:
         with urlopen(Request(url, headers=_headers()), timeout=20) as response:
             return json.loads(response.read().decode("utf-8"))
     except Exception as exc:
-        raise UpdateError("GitHub update check failed") from exc
+        raise UpdateError("GitHub provjera trenutno nije dostupna.") from exc
 
 
 def send_chat(message: str) -> str:
@@ -63,10 +64,9 @@ def send_chat(message: str) -> str:
     )
     try:
         with urlopen(request, timeout=120) as response:
-            data = json.loads(response.read().decode("utf-8"))
-            return str(data["reply"])
+            return str(json.loads(response.read().decode("utf-8"))["reply"])
     except Exception as exc:
-        raise UpdateError("Lokalni JARVIS API nije dostupan") from exc
+        raise UpdateError("JARVIS servis nije dostupan. Provjeri da li Ollama radi.") from exc
 
 
 def start_local_api() -> None:
@@ -76,33 +76,27 @@ def start_local_api() -> None:
         from jarvis.api.main import app
 
         uvicorn.run(app, host="127.0.0.1", port=8000, log_level="error")
-    except Exception:  # noqa: BLE001 - API startup must not block the desktop shell
-        # The UI remains usable for update checks even if the API cannot bind.
+    except Exception:  # noqa: BLE001 - keep UI available if service startup fails
         return
 
 
 def latest_release() -> dict:
-    if not REPOSITORY or "/" not in REPOSITORY:
-        raise UpdateError("JARVIS_GITHUB_REPOSITORY is not configured")
     releases = _request_json(f"{API_BASE}/repos/{REPOSITORY}/releases?per_page=20")
     if not isinstance(releases, list):
-        raise UpdateError("GitHub returned an invalid release list")
+        raise UpdateError("GitHub je vratio neispravnu listu izdanja.")
     for release in releases:
         if not release.get("draft") and any(
-            asset.get("name") == ASSET_NAME and asset.get("state") == "uploaded"
-            for asset in release.get("assets", [])
+            a.get("name") == ASSET_NAME and a.get("state") == "uploaded"
+            for a in release.get("assets", [])
         ):
             return release
-    raise UpdateError("No published JARVIS release asset found")
+    raise UpdateError("Nije pronađeno objavljeno JARVIS izdanje.")
 
 
 def download_update(release: dict, target: Path) -> Path:
-    asset = next(
-        (item for item in release.get("assets", []) if item.get("name") == ASSET_NAME),
-        None,
-    )
+    asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET_NAME), None)
     if not asset or not asset.get("browser_download_url"):
-        raise UpdateError("Release does not contain the configured executable")
+        raise UpdateError("Izdanje nema instalacijsku datoteku.")
     temporary = target.with_suffix(target.suffix + ".new")
     with (
         urlopen(Request(asset["browser_download_url"], headers=_headers()), timeout=120) as source,
@@ -115,112 +109,201 @@ def download_update(release: dict, target: Path) -> Path:
         actual = hashlib.sha256(temporary.read_bytes()).hexdigest()
         if actual != digest.removeprefix("sha256:"):
             temporary.unlink(missing_ok=True)
-            raise UpdateError("Downloaded update failed SHA-256 verification")
+            raise UpdateError("Provjera integriteta update datoteke nije uspjela.")
     return temporary
-
-
-def install_after_exit(new_file: Path, current_file: Path) -> None:
-    script = Path(tempfile.gettempdir()) / f"jarvis-update-{os.getpid()}.cmd"
-    script.write_text(
-        "@echo off\n"
-        "timeout /t 2 /nobreak >nul\n"
-        f'move /Y "{new_file}" "{current_file}" >nul\n'
-        f'start "" "{current_file}" --updated\n'
-        f'del "%~f0"\n',
-        encoding="utf-8",
-    )
-    subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=subprocess.CREATE_NO_WINDOW)
-
-
-def check_for_update() -> tuple[dict, bool]:
-    release = latest_release()
-    return release, release.get("tag_name") != BUILD_TAG
 
 
 class DesktopApp:
     def __init__(self) -> None:
         threading.Thread(target=start_local_api, daemon=True).start()
         self.root = tk.Tk()
-        self.root.title(APP_NAME)
-        self.root.geometry("760x560")
-        self.root.minsize(600, 420)
-        self.status = tk.StringVar(value=f"JARVIS {APP_VERSION} · spreman")
-        tk.Label(self.root, text="JARVIS", font=("Segoe UI", 24, "bold")).pack(pady=(18, 4))
-        tk.Label(self.root, textvariable=self.status, wraplength=680).pack(pady=(0, 10))
-
-        self.chat = tk.Text(self.root, state="disabled", wrap="word", font=("Segoe UI", 11))
-        self.chat.pack(fill="both", expand=True, padx=18, pady=(0, 10))
-        self.chat_input = tk.Entry(self.root, font=("Segoe UI", 11))
-        self.chat_input.pack(fill="x", padx=18, pady=(0, 8))
-        self.chat_input.bind("<Return>", lambda _event: self.send_message())
-        controls = tk.Frame(self.root)
-        controls.pack(fill="x", padx=18, pady=(0, 16))
-        tk.Button(controls, text="Pošalji", command=self.send_message).pack(side="left")
-        tk.Button(controls, text="Provjeri update", command=self.check_update).pack(side="right")
-        self._append_chat("JARVIS", "Pozdrav. Lokalni assistant je spreman.")
-        self.root.after(1500, self.check_update)
+        self.root.title("JARVIS")
+        self.root.geometry("1120x740")
+        self.root.minsize(900, 620)
+        self.root.configure(bg=BG)
+        self._set_style()
+        self.status = tk.StringVar(value="Pokrećem lokalni servis…")
+        self._build_layout()
+        self.root.after(1400, self.check_api)
+        self.root.after(2500, self.check_update)
         self.root.after(300_000, self._periodic_check)
 
-    def _append_chat(self, speaker: str, message: str) -> None:
+    def _set_style(self) -> None:
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("TFrame", background=BG)
+        style.configure("Panel.TFrame", background=PANEL)
+        style.configure("TLabel", background=BG, foreground=TEXT, font=("Segoe UI", 10))
+        style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=("Segoe UI", 9))
+        style.configure("Panel.TLabel", background=PANEL, foreground=TEXT, font=("Segoe UI", 10))
+        style.configure("Title.TLabel", background=BG, foreground=TEXT,
+                        font=("Segoe UI Semibold", 22))
+        style.configure("Section.TLabel", background=BG, foreground=TEXT,
+                        font=("Segoe UI Semibold", 12))
+        style.configure("Nav.TButton", background=PANEL, foreground=MUTED,
+                        borderwidth=0, padding=(14, 11), anchor="w", font=("Segoe UI", 10))
+        style.map("Nav.TButton", background=[("active", PANEL_LIGHT)],
+                  foreground=[("active", TEXT)])
+        style.configure("Accent.TButton", background=ACCENT, foreground="white",
+                        borderwidth=0, padding=(17, 10), font=("Segoe UI Semibold", 10))
+        style.map("Accent.TButton", background=[("active", "#829cff")])
+
+    def _build_layout(self) -> None:
+        shell = ttk.Frame(self.root)
+        shell.pack(fill="both", expand=True)
+        nav = tk.Frame(shell, bg=PANEL, width=220)
+        nav.pack(side="left", fill="y")
+        nav.pack_propagate(False)
+        tk.Label(nav, text="✦  JARVIS", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI Semibold", 18)).pack(anchor="w", padx=22, pady=(26, 4))
+        tk.Label(nav, text="PERSONAL AI ASSISTANT", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 8)).pack(anchor="w", padx=24, pady=(0, 28))
+        for title in ("◈   Novi razgovor", "◷   Historija", "▦   Projekti"):
+            ttk.Button(nav, text=title, style="Nav.TButton",
+                       command=lambda: self._append_message("JARVIS", "Ovaj dio interfejsa uskoro dolazi.")
+                       ).pack(fill="x", padx=12, pady=2)
+        tk.Frame(nav, bg="#26324a", height=1).pack(fill="x", padx=18, pady=20)
+        tk.Label(nav, text="RADNI PROSTOR", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=24, pady=(0, 8))
+        ttk.Button(nav, text="⚙   Postavke", style="Nav.TButton",
+                   command=self.check_update).pack(fill="x", padx=12, pady=2)
+        bottom = tk.Frame(nav, bg=PANEL)
+        bottom.pack(side="bottom", fill="x", padx=20, pady=20)
+        tk.Label(bottom, text="●", bg=PANEL, fg=GREEN, font=("Segoe UI", 12)).pack(side="left")
+        tk.Label(bottom, text="  Lokalni režim", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left")
+
+        main = ttk.Frame(shell, padding=(30, 24, 30, 18))
+        main.pack(side="left", fill="both", expand=True)
+        top = ttk.Frame(main)
+        top.pack(fill="x", pady=(0, 22))
+        titleblock = ttk.Frame(top)
+        titleblock.pack(side="left")
+        ttk.Label(titleblock, text="Dobrodošao u JARVIS", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(titleblock, text="Tvoj privatni AI asistent, pokrenut lokalno.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(3, 0))
+        self.update_button = ttk.Button(top, text="Provjeri ažuriranja",
+                                        command=self.check_update)
+        self.update_button.pack(side="right", anchor="n", pady=5)
+
+        cards = ttk.Frame(main)
+        cards.pack(fill="x", pady=(0, 20))
+        for label, value, note in (
+            ("STATUS", "Spreman", "Lokalna aplikacija"),
+            ("MODEL", "Ollama", "Lokalni AI provider"),
+            ("VERZIJA", APP_VERSION, "JARVIS desktop"),
+        ):
+            card = tk.Frame(cards, bg=PANEL, padx=16, pady=13)
+            card.pack(side="left", fill="x", expand=True, padx=(0, 10))
+            tk.Label(card, text=label, bg=PANEL, fg=MUTED,
+                     font=("Segoe UI Semibold", 8)).pack(anchor="w")
+            tk.Label(card, text=value, bg=PANEL, fg=TEXT,
+                     font=("Segoe UI Semibold", 14)).pack(anchor="w", pady=(5, 1))
+            tk.Label(card, text=note, bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 8)).pack(anchor="w")
+
+        ttk.Label(main, text="Razgovor", style="Section.TLabel").pack(anchor="w", pady=(0, 9))
+        chat_wrap = tk.Frame(main, bg=PANEL, padx=1, pady=1)
+        chat_wrap.pack(fill="both", expand=True)
+        self.chat = tk.Text(chat_wrap, state="disabled", wrap="word", bg=PANEL,
+                            fg=TEXT, insertbackground=TEXT, relief="flat", padx=18, pady=16,
+                            font=("Segoe UI", 10), spacing1=3, spacing3=10,
+                            selectbackground=ACCENT)
+        self.chat.pack(fill="both", expand=True)
+        self.chat.tag_configure("assistant", foreground="#9db2ff", font=("Segoe UI Semibold", 9))
+        self.chat.tag_configure("user", foreground=GREEN, font=("Segoe UI Semibold", 9))
+        self.chat.tag_configure("body", foreground=TEXT, font=("Segoe UI", 10))
+        self._append_message("JARVIS", "Zdravo! Tu sam. Napiši poruku i započnimo razgovor.")
+
+        compose = tk.Frame(main, bg=PANEL, padx=10, pady=8)
+        compose.pack(fill="x", pady=(12, 5))
+        self.chat_input = tk.Text(compose, height=2, wrap="word", bg=PANEL, fg=TEXT,
+                                  insertbackground=TEXT, relief="flat", font=("Segoe UI", 10))
+        self.chat_input.pack(side="left", fill="both", expand=True, padx=(5, 10))
+        self.chat_input.bind("<Return>", self._enter_to_send)
+        ttk.Button(compose, text="Pošalji  ↑", style="Accent.TButton",
+                   command=self.send_message).pack(side="right", padx=4)
+        ttk.Label(main, textvariable=self.status, style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
+
+    def _append_message(self, speaker: str, message: str) -> None:
         self.chat.configure(state="normal")
-        self.chat.insert("end", f"{speaker}: {message}\n\n")
+        tag = "user" if speaker == "Ti" else "assistant"
+        self.chat.insert("end", speaker + "\n", tag)
+        self.chat.insert("end", message + "\n\n", "body")
         self.chat.configure(state="disabled")
         self.chat.see("end")
 
+    def _enter_to_send(self, event: tk.Event) -> str | None:
+        if event.state & 0x0001:
+            return None
+        self.send_message()
+        return "break"
+
     def send_message(self) -> None:
-        message = self.chat_input.get().strip()
+        message = self.chat_input.get("1.0", "end").strip()
         if not message:
             return
-        self.chat_input.delete(0, "end")
-        self._append_chat("Ti", message)
-        self.status.set("JARVIS obrađuje poruku...")
+        self.chat_input.delete("1.0", "end")
+        self._append_message("Ti", message)
+        self.status.set("JARVIS priprema odgovor…")
 
         def worker() -> None:
             try:
-                reply = send_chat(message)
-                self.root.after(0, lambda: self._chat_result(reply))
+                result = send_chat(message)
             except UpdateError as exc:
-                error = str(exc)
-                self.root.after(0, lambda error=error: self._chat_result(error))
+                result = str(exc)
+            self.root.after(0, lambda result=result: self._chat_result(result))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _chat_result(self, reply: str) -> None:
-        self._append_chat("JARVIS", reply)
-        self.status.set(f"JARVIS {APP_VERSION} · spreman")
+    def _chat_result(self, result: str) -> None:
+        self._append_message("JARVIS", result)
+        self.status.set("Spreman")
+
+    def check_api(self) -> None:
+        def worker() -> None:
+            try:
+                with urlopen(f"{API_URL}/health", timeout=3) as response:
+                    online = response.status == 200
+            except Exception:  # noqa: BLE001 - health probe reports offline on connection errors
+                online = False
+            label = "Servis je spreman" if online else "Servis se pokreće"
+            self.root.after(0, lambda: self.status.set(label))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _periodic_check(self) -> None:
         self.check_update()
         self.root.after(300_000, self._periodic_check)
 
     def check_update(self) -> None:
-        self.status.set("Provjeravam GitHub release...")
+        self.status.set("Provjeravam novu verziju…")
 
         def worker() -> None:
             try:
-                release, available = check_for_update()
-                self.root.after(0, lambda: self._update_result(release, available))
-            except UpdateError as exc:
-                error = str(exc)
-                self.root.after(0, lambda error=error: self.status.set(error))
+                release = latest_release()
+                self.root.after(0, lambda: self._update_result(release))
+            except UpdateError:
+                self.root.after(0, lambda: self.status.set("Radi lokalno · update provjera nije uspjela"))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _update_result(self, release: dict, available: bool) -> None:
-        if not available:
-            self.status.set("Aplikacija je ažurna.")
+    def _update_result(self, release: dict) -> None:
+        if release.get("tag_name") == BUILD_TAG:
+            self.status.set("Servis spreman · aplikacija je ažurna")
             return
-        tag = release.get("tag_name", "novi release")
-        if not messagebox.askyesno("JARVIS update", f"Dostupan je {tag}. Instalirati sada?"):
-            self.status.set(f"Update {tag} je odgođen.")
+        tag = release.get("tag_name", "nova verzija")
+        if not messagebox.askyesno("JARVIS ažuriranje", f"Dostupna je verzija {tag}. Instalirati?"):
+            self.status.set(f"Dostupna je verzija {tag}")
             return
+        self.status.set("Preuzimam ažuriranje… Otvoriće se instalacijski program.")
         try:
             current = Path(sys.executable).resolve()
-            new_file = download_update(release, current)
-            install_after_exit(new_file, current)
+            installer = download_update(release, current)
+            subprocess.Popen([str(installer)], close_fds=True)
             self.root.destroy()
-        except Exception as exc:  # noqa: BLE001 - show update failure in UI
-            self.status.set(f"Update nije instaliran: {exc}")
+        except Exception as exc:  # noqa: BLE001 - show actionable update error
+            self.status.set(f"Ažuriranje nije uspjelo: {exc}")
 
     def run(self) -> None:
         self.root.mainloop()

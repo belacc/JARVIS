@@ -25,6 +25,12 @@ ollama pull qwen2.5:7b
 uvicorn jarvis.api.main:app --reload
 ```
 
+## Windows installer
+
+Download `JARVIS-Setup.exe` from the latest GitHub Release, run it, then launch
+JARVIS from the Start menu. The app and local API are bundled; Ollama and a
+downloaded model are still required for AI replies.
+
 Open http://127.0.0.1:8000/docs
 
 Set `OLLAMA_MODEL` in `.env` to a model available on your machine.

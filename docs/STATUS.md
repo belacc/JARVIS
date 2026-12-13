@@ -20,8 +20,8 @@
 
 ## Desktop updater
 
-The Windows desktop shell and GitHub Actions release workflow are implemented.
-Each push to `main` creates a release containing `JARVIS.exe`; the app checks
-published releases on startup and every five minutes, and can install a
-verified update after user confirmation. The repository must be configured through
-`JARVIS_GITHUB_REPOSITORY` before release checks can succeed.
+The Windows desktop app has a dark chat-first interface and starts the local API.
+The GitHub Actions workflow builds a folder-based application and packages it
+as `JARVIS-Setup.exe` with Inno Setup. Each push to `main` publishes that setup
+file as a GitHub Release asset. The app checks releases on startup and every
+five minutes. The installer is per-user and does not need administrator access.
