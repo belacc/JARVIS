@@ -12,12 +12,14 @@ from jarvis.ai.ollama import OllamaClient, OllamaError
 from jarvis.ai.router import ModelRouter
 from jarvis.config import settings
 from jarvis.db import create_db_and_tables, get_session
-from jarvis.models import Approval, AuditEvent, Task, TaskStatus
+from jarvis.models import Approval, AuditEvent, Memory, Task, TaskStatus
 from jarvis.schemas import (
     ApprovalDecision,
     ApprovalRead,
     ChatRequest,
     ChatResponse,
+    MemoryCreate,
+    MemoryRead,
     TaskCreate,
     TaskRead,
 )
@@ -38,12 +40,49 @@ async def health():
     return {"status": "ok", "service": "jarvis-api"}
 
 @app.post("/api/v1/chat", response_model=ChatResponse)
-async def chat(body: ChatRequest):
+async def chat(body: ChatRequest, session: Session = Depends(get_session)):
+    memories = session.exec(select(Memory).order_by(Memory.created_at.desc()).limit(20)).all()
+    memory_context = "\n".join(
+        f"[{item.category}] {item.content}" for item in memories
+    )[:8000]
     try:
-        reply = await model_router.chat(body.message)
+        reply = await model_router.chat(body.message, context=memory_context or None)
     except OllamaError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return ChatResponse(reply=reply, model=model_router.get().model)
+
+@app.get("/api/v1/memory", response_model=list[MemoryRead])
+def list_memory(session: Session = Depends(get_session)):
+    return session.exec(select(Memory).order_by(Memory.created_at.desc()).limit(100)).all()
+
+@app.post("/api/v1/memory", response_model=MemoryRead, status_code=201)
+def create_memory(body: MemoryCreate, session: Session = Depends(get_session)):
+    if not body.consent_confirmed:
+        raise HTTPException(status_code=400, detail="Explicit confirmation is required")
+    memory = Memory(id=str(uuid4()), category=body.category, content=body.content.strip())
+    if not memory.content:
+        raise HTTPException(status_code=422, detail="Memory content cannot be blank")
+    session.add(memory)
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="memory_created",
+        details={"memory_id": memory.id, "category": memory.category},
+    ))
+    session.commit()
+    session.refresh(memory)
+    return memory
+
+@app.delete("/api/v1/memory/{memory_id}")
+def delete_memory(memory_id: str, session: Session = Depends(get_session)):
+    memory = session.get(Memory, memory_id)
+    if not memory:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="memory_deleted",
+        details={"memory_id": memory.id, "category": memory.category},
+    ))
+    session.delete(memory)
+    session.commit()
+    return {"status": "deleted"}
 
 @app.post("/api/v1/tasks", response_model=TaskRead)
 async def create_task(body: TaskCreate, session: Session = Depends(get_session)):
@@ -84,6 +123,22 @@ def list_task_approvals(task_id: str, session: Session = Depends(get_session)):
     return session.exec(
         select(Approval).where(Approval.task_id == task_id).order_by(Approval.created_at.desc())
     ).all()
+
+@app.delete("/api/v1/tasks/{task_id}")
+def delete_task(task_id: str, session: Session = Depends(get_session)):
+    task = session.get(Task, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    approvals = session.exec(select(Approval).where(Approval.task_id == task_id)).all()
+    for approval in approvals:
+        session.delete(approval)
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="task_deleted", task_id=task_id,
+        details={"approval_count": len(approvals)},
+    ))
+    session.delete(task)
+    session.commit()
+    return {"status": "deleted"}
 
 @app.post("/api/v1/tasks/{task_id}/request-approval", response_model=ApprovalRead)
 def request_approval(task_id: str, session: Session = Depends(get_session)):

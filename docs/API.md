@@ -6,9 +6,13 @@
 - If `plan` is omitted, the API asks the local Ollama model for a JSON-schema
   validated plan and returns `503` if the model is unavailable.
 - `GET /api/v1/tasks` — list tasks, newest first.
+- `DELETE /api/v1/tasks/{task_id}` — delete a task and its approval records.
 - `GET /api/v1/tasks/{task_id}/approvals` — list approval records for a task.
 - `POST /api/v1/tasks/{task_id}/request-approval` — snapshot a plan for approval.
 - `POST /api/v1/approvals/{approval_id}/decision` — approve or reject once.
+- `GET /api/v1/memory` — list up to 100 saved memory entries.
+- `POST /api/v1/memory` — save a user-confirmed preference or project context.
+- `DELETE /api/v1/memory/{memory_id}` — delete a saved memory entry.
 
 Approval records do not start tool execution; execution is not yet enabled.
 

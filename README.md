@@ -31,6 +31,12 @@ Download `JARVIS-Setup.exe` from the latest GitHub Release, run it, then launch
 JARVIS from the Start menu. The app and local API are bundled; Ollama and a
 downloaded model are still required for AI replies.
 
+The app can create structured task plans with the local model, review and
+record plan approvals, and save user-confirmed preferences or project notes.
+Saved memory is included as reference context in chat and can be inspected or
+deleted from the Memory screen. Approving a plan does not execute tools yet.
+Tasks can be deleted from the dashboard after confirmation.
+
 Open http://127.0.0.1:8000/docs
 
 Set `OLLAMA_MODEL` in `.env` to a model available on your machine.

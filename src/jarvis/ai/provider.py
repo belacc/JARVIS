@@ -7,5 +7,5 @@ class ModelProvider(Protocol):
     name: str
     model: str
 
-    async def chat(self, message: str) -> str:
+    async def chat(self, message: str, *, context: str | None = None) -> str:
         ...

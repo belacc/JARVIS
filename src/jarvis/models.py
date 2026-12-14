@@ -46,3 +46,9 @@ class AuditEvent(SQLModel, table=True):
     approval_id: str | None = Field(default=None, index=True)
     details: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=utc_now, index=True)
+
+class Memory(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    category: str = Field(index=True)
+    content: str
+    created_at: datetime = Field(default_factory=utc_now, index=True)

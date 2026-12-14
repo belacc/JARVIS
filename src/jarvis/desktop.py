@@ -7,8 +7,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import tkinter as tk
+import traceback
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 from urllib.request import Request, urlopen
@@ -28,6 +30,7 @@ TEXT = "#edf2ff"
 MUTED = "#91a0bd"
 ACCENT = "#6c8cff"
 GREEN = "#48d6a2"
+API_START_ERROR: str | None = None
 
 
 class UpdateError(RuntimeError):
@@ -95,6 +98,15 @@ def create_task(description: str) -> dict:
         raise UpdateError(message) from exc
 
 
+def remove_task(task_id: str) -> None:
+    request = Request(f"{API_URL}/api/v1/tasks/{task_id}", method="DELETE")
+    try:
+        with urlopen(request, timeout=10):
+            return
+    except Exception as exc:
+        raise UpdateError("Task nije obrisan.") from exc
+
+
 def get_task_approvals(task_id: str) -> list[dict]:
     try:
         with urlopen(f"{API_URL}/api/v1/tasks/{task_id}/approvals", timeout=5) as response:
@@ -125,14 +137,54 @@ def decide_task_approval(approval_id: str, approved: bool) -> dict:
         raise UpdateError("Odluka o approval zahtjevu nije sačuvana.") from exc
 
 
+def get_memory() -> list[dict]:
+    try:
+        with urlopen(f"{API_URL}/api/v1/memory", timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Memorija trenutno nije dostupna.") from exc
+
+
+def save_memory(category: str, content: str) -> dict:
+    payload = json.dumps({
+        "category": category, "content": content, "consent_confirmed": True
+    }).encode("utf-8")
+    request = Request(f"{API_URL}/api/v1/memory", data=payload,
+                      headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Memorija nije sačuvana.") from exc
+
+
+def remove_memory(memory_id: str) -> None:
+    request = Request(f"{API_URL}/api/v1/memory/{memory_id}", method="DELETE")
+    try:
+        with urlopen(request, timeout=10):
+            return
+    except Exception as exc:
+        raise UpdateError("Memorija nije obrisana.") from exc
+
+
 def start_local_api() -> None:
+    global API_START_ERROR
     try:
         import uvicorn
 
         from jarvis.api.main import app
 
-        uvicorn.run(app, host="127.0.0.1", port=8000, log_level="error")
-    except Exception:  # noqa: BLE001 - keep UI available if service startup fails
+        old_log = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "JARVIS" / "logs" / "startup.log"
+        old_log.unlink(missing_ok=True)
+        uvicorn.run(app, host="127.0.0.1", port=8000, log_config=None, log_level="error")
+    except Exception:  # noqa: BLE001 - record startup failure for diagnosis
+        API_START_ERROR = traceback.format_exc()
+        log_dir = Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir())) / "JARVIS" / "logs"
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "startup.log").write_text(API_START_ERROR, encoding="utf-8")
+        except OSError:
+            pass
         return
 
 
@@ -223,10 +275,17 @@ class DesktopApp:
                    command=lambda: self.chat_input.focus_set()).pack(fill="x", padx=12, pady=2)
         ttk.Button(nav, text="◷   Zadaci", style="Nav.TButton",
                    command=self.focus_tasks).pack(fill="x", padx=12, pady=2)
-        for title in ("▦   Projekti", "▤   Memorija", "⌘   Alati"):
-            ttk.Button(nav, text=title, style="Nav.TButton", state="disabled").pack(
-                fill="x", padx=12, pady=2
-            )
+        for title, command in (
+            ("▦   Projekti", None), ("▤   Memorija", self.open_memory), ("⌘   Alati", None)
+        ):
+            if command is None:
+                ttk.Button(nav, text=title, style="Nav.TButton", state="disabled").pack(
+                    fill="x", padx=12, pady=2
+                )
+            else:
+                ttk.Button(nav, text=title, style="Nav.TButton", command=command).pack(
+                    fill="x", padx=12, pady=2
+                )
         tk.Frame(nav, bg="#26324a", height=1).pack(fill="x", padx=18, pady=20)
         tk.Label(nav, text="RADNI PROSTOR", bg=PANEL, fg=MUTED,
                  font=("Segoe UI Semibold", 8)).pack(anchor="w", padx=24, pady=(0, 8))
@@ -283,6 +342,9 @@ class DesktopApp:
         task_actions.pack(fill="x", pady=(0, 10))
         ttk.Button(task_actions, text="Pregled plana", command=self.open_selected_task).pack(
             side="left"
+        )
+        ttk.Button(task_actions, text="Obriši task", command=self.delete_selected_task).pack(
+            side="left", padx=8
         )
         ttk.Button(task_actions, text="Osvježi", command=self.refresh_tasks).pack(side="right")
         self.task_list.insert("end", "Učitavam taskove…")
@@ -384,9 +446,17 @@ class DesktopApp:
         if not tasks:
             self.task_list.insert("end", "Još nema taskova — napravi prvi plan.")
             return
+        localized_status = {
+            "received": "PRIMLJEN", "understood": "RAZUMIJEVANJE",
+            "planned": "PLANIRAN", "validated": "PROVJEREN",
+            "awaiting_approval": "ČEKA ODOBRENJE", "approved": "ODOBREN",
+            "executing": "IZVRŠAVA SE", "verifying": "PROVJERAVA SE",
+            "rejected": "ODBIJEN", "completed": "ZAVRŠEN", "failed": "GREŠKA",
+        }
         for task in tasks[:3]:
             description = task["description"].replace("\n", " ")
-            self.task_list.insert("end", f"{task['status'].upper()}  ·  {description[:100]}")
+            status = localized_status.get(task["status"], task["status"].upper())
+            self.task_list.insert("end", f"{status}  ·  {description[:100]}")
 
     def open_selected_task(self) -> None:
         selection = self.task_list.curselection()
@@ -494,6 +564,27 @@ class DesktopApp:
         self.task_list.focus_set()
         self.refresh_tasks()
 
+    def delete_selected_task(self) -> None:
+        selection = self.task_list.curselection()
+        if not selection or not hasattr(self, "tasks") or selection[0] >= len(self.tasks):
+            return
+        task = self.tasks[selection[0]]
+        if not messagebox.askyesno(
+            "Obrisati task?", f"Obrisati task i njegove approval zapise?\n\n{task['description']}",
+            parent=self.root,
+        ):
+            return
+
+        def worker() -> None:
+            try:
+                remove_task(task["id"])
+                result = "Task obrisan."
+            except UpdateError as exc:
+                result = str(exc)
+            self.root.after(0, lambda: self._task_created(result))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def new_task(self) -> None:
         description = simpledialog.askstring(
             "Novi task", "Šta želiš da JARVIS isplanira?", parent=self.root
@@ -516,11 +607,126 @@ class DesktopApp:
         self.status.set(message)
         self.refresh_tasks()
 
+    def open_memory(self) -> None:
+        window = tk.Toplevel(self.root)
+        window.title("JARVIS memorija")
+        window.configure(bg=BG)
+        window.geometry("700x520")
+        window.transient(self.root)
+        body = tk.Frame(window, bg=BG, padx=20, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Sačuvana memorija", bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 17)).pack(anchor="w")
+        tk.Label(body, text="Ove stavke mogu biti korištene kao kontekst razgovora.",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        items = tk.Listbox(body, bg=PANEL, fg=TEXT, selectbackground=ACCENT,
+                           relief="flat", font=("Segoe UI", 9), activestyle="none")
+        items.pack(fill="both", expand=True)
+        controls = tk.Frame(body, bg=BG)
+        controls.pack(fill="x", pady=(12, 0))
+        ttk.Button(controls, text="＋ Dodaj memoriju",
+                   command=lambda: self.add_memory(items)).pack(side="left")
+        ttk.Button(controls, text="Obriši izabranu",
+                   command=lambda: self.delete_selected_memory(items)).pack(side="left", padx=8)
+        ttk.Button(controls, text="Zatvori", command=window.destroy).pack(side="right")
+        self.refresh_memory(items)
+
+    def refresh_memory(self, items: tk.Listbox) -> None:
+        def worker() -> None:
+            try:
+                memories = get_memory()
+                error = None
+            except UpdateError as exc:
+                memories, error = [], str(exc)
+            self.root.after(0, lambda: self._show_memory(items, memories, error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_memory(
+        self, items: tk.Listbox, memories: list[dict], error: str | None
+    ) -> None:
+        if not items.winfo_exists():
+            return
+        items.delete(0, "end")
+        self.memory_items = memories
+        if error:
+            items.insert("end", error)
+            return
+        if not memories:
+            items.insert("end", "Memorija je prazna.")
+            return
+        for item in memories:
+            items.insert("end", f"{item['category']}  ·  {item['content']}")
+
+    def add_memory(self, items: tk.Listbox) -> None:
+        category = simpledialog.askstring(
+            "Vrsta memorije", "Unesi preference ili project_context:",
+            initialvalue="preference", parent=items.winfo_toplevel(),
+        )
+        if category not in {"preference", "project_context"}:
+            if category is not None:
+                messagebox.showerror("Memorija", "Koristi preference ili project_context.",
+                                     parent=items.winfo_toplevel())
+            return
+        content = simpledialog.askstring(
+            "Nova memorija", "Šta želiš da JARVIS zapamti? (do 500 znakova)",
+            parent=items.winfo_toplevel(),
+        )
+        if not content or not content.strip():
+            return
+        if len(content.strip()) > 500:
+            messagebox.showerror("Memorija", "Memorija može imati najviše 500 znakova.",
+                                 parent=items.winfo_toplevel())
+            return
+        if not messagebox.askyesno(
+            "Potvrdi memoriju", f"Sačuvati ovu stavku kao {category}?\n\n{content.strip()}",
+            parent=items.winfo_toplevel(),
+        ):
+            return
+
+        def worker() -> None:
+            try:
+                save_memory(category, content.strip())
+                error = None
+            except UpdateError as exc:
+                error = str(exc)
+            self.root.after(0, lambda: self._memory_changed(items, error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def delete_selected_memory(self, items: tk.Listbox) -> None:
+        selection = items.curselection()
+        if not selection or selection[0] >= len(getattr(self, "memory_items", [])):
+            return
+        item = self.memory_items[selection[0]]
+        if not messagebox.askyesno(
+            "Obriši memoriju?", f"Trajno obrisati ovu stavku?\n\n{item['content']}",
+            parent=items.winfo_toplevel(),
+        ):
+            return
+
+        def worker() -> None:
+            try:
+                remove_memory(item["id"])
+                error = None
+            except UpdateError as exc:
+                error = str(exc)
+            self.root.after(0, lambda: self._memory_changed(items, error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _memory_changed(self, items: tk.Listbox, error: str | None) -> None:
+        self.status.set(error or "Memorija ažurirana.")
+        self.refresh_memory(items)
+
     def _periodic_check(self) -> None:
         self.check_update()
         self.root.after(300_000, self._periodic_check)
 
     def check_update(self) -> None:
+        if BUILD_TAG == "development":
+            self.status.set("Razvojni build · automatska provjera updatea nije aktivna")
+            return
         self.status.set("Provjeravam novu verziju…")
 
         def worker() -> None:

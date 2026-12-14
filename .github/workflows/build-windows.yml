@@ -24,7 +24,7 @@ jobs:
         shell: powershell
         run: (Get-Content src/jarvis/build_info.py) -replace 'development', 'build-${{ github.run_number }}' | Set-Content src/jarvis/build_info.py
       - name: Build executable
-        run: pyinstaller --noconfirm --clean --onedir --windowed --icon assets/jarvis.ico --add-data "assets/jarvis-icon.png;assets" --name JARVIS src/jarvis/desktop.py
+        run: pyinstaller --noconfirm --clean --onedir --windowed --collect-submodules jarvis --icon assets/jarvis.ico --add-data "assets/jarvis-icon.png;assets" --name JARVIS src/jarvis/desktop.py
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Build installer

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -13,6 +13,17 @@ class ChatResponse(BaseModel):
     reply: str
     model: str
     local: bool = True
+
+class MemoryCreate(BaseModel):
+    category: Literal["preference", "project_context"]
+    content: str = Field(min_length=1, max_length=500)
+    consent_confirmed: bool
+
+class MemoryRead(BaseModel):
+    id: str
+    category: str
+    content: str
+    created_at: datetime
 
 class TaskCreate(BaseModel):
     description: str = Field(min_length=1, max_length=4000)

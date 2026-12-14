@@ -24,5 +24,11 @@ class ModelRouter:
         except KeyError as exc:
             raise ModelRouterError(f"Unknown model provider: {provider_name}") from exc
 
-    async def chat(self, message: str, provider_name: str | None = None) -> str:
-        return await self.get(provider_name).chat(message)
+    async def chat(
+        self,
+        message: str,
+        provider_name: str | None = None,
+        *,
+        context: str | None = None,
+    ) -> str:
+        return await self.get(provider_name).chat(message, context=context)

@@ -8,6 +8,8 @@
 - M2 provider interface and model router, with Ollama as the initial provider.
 - M3 structured local-model plan generation and validation; task approval
   requests, decisions, and audit trail are available in the desktop UI.
+- M5 approved persistent preference/project-context memory with list, delete,
+  audit events, and bounded chat context injection.
 
 ## Known limitations
 
@@ -16,8 +18,9 @@
 
 ## Verification
 
-- Python syntax compilation: passed with the available Blender Python runtime.
-- Python 3.11.9: `pytest` passed (11 tests); Ruff passed.
+- Python 3.11.9: `pytest` passed (14 tests); Ruff passed.
+- PyInstaller folder build and Inno Setup installer build passed.
+- Installed executable health endpoint returned `{"status":"ok","service":"jarvis-api"}`.
 
 ## Desktop updater
 
@@ -34,6 +37,14 @@ five minutes. The installer is per-user and does not need administrator access.
 - Task creation generates a structured local-model plan and stores it; it does
   not execute actions.
 - Users can review plans, request approval, and record approval or rejection.
+- Users can delete a selected task and its approval rows; deletion is audited.
 - Approval currently confirms the plan snapshot only; tool execution remains
   disabled.
-- Project, memory, and tools navigation remains disabled until implemented.
+- Project workspace permissions and automatic project-file context are not
+  implemented; memory entries must be added manually.
+- Local API startup errors are logged under `%LOCALAPPDATA%\JARVIS\logs`.
+- Project and tools navigation remain disabled until implemented.
+- Memory navigation now opens the manager; users can explicitly save, inspect,
+  and delete memory entries.
+- Automated update checks are disabled for development builds so they do not
+  repeatedly offer a CI release over a locally installed development package.
