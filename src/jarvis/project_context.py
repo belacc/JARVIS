@@ -24,6 +24,7 @@ class ProjectContextReader:
         ".env", "credentials", "secrets", "id_rsa", "id_ed25519",
     }
     MAX_DEPTH = 5
+    MAX_SCANNED_DIRS = 300
     MAX_SCANNED_FILES = 500
     MAX_FILES = 20
     MAX_FILE_BYTES = 32_000
@@ -36,7 +37,11 @@ class ProjectContextReader:
 
         candidates: list[Path] = []
         scanned = 0
+        scanned_directories = 0
         for current, directories, filenames in os.walk(root, followlinks=False):
+            scanned_directories += 1
+            if scanned_directories > self.MAX_SCANNED_DIRS:
+                break
             folder = Path(current)
             depth = len(folder.relative_to(root).parts)
             directories[:] = [
@@ -74,7 +79,11 @@ class ProjectContextReader:
                 resolved = path.resolve(strict=True)
                 if not resolved.is_relative_to(root):
                     continue
-                content = resolved.read_text(encoding="utf-8")
+                with resolved.open("rb") as source:
+                    raw_content = source.read(self.MAX_FILE_BYTES + 1)
+                if len(raw_content) > self.MAX_FILE_BYTES:
+                    continue
+                content = raw_content.decode("utf-8")
             except (OSError, UnicodeError, ValueError):
                 continue
             if "\x00" in content:
