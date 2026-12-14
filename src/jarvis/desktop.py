@@ -16,6 +16,7 @@ from tkinter import messagebox, simpledialog, ttk
 from urllib.request import Request, urlopen
 
 from jarvis.build_info import BUILD_TAG
+from jarvis.config import settings
 
 APP_NAME = "JARVIS"
 APP_VERSION = os.getenv("JARVIS_VERSION", "0.1.0")
@@ -238,6 +239,7 @@ class DesktopApp:
         self._build_layout()
         self.root.after(1400, self.check_api)
         self.root.after(1600, self.refresh_tasks)
+        self.root.after(1800, self.refresh_dashboard)
         self.root.after(2500, self.check_update)
         self.root.after(300_000, self._periodic_check)
 
@@ -274,7 +276,7 @@ class DesktopApp:
         ttk.Button(nav, text="◈   Command Center", style="Nav.TButton",
                    command=lambda: self.chat_input.focus_set()).pack(fill="x", padx=12, pady=2)
         ttk.Button(nav, text="◷   Zadaci", style="Nav.TButton",
-                   command=self.focus_tasks).pack(fill="x", padx=12, pady=2)
+                   command=self.open_task_manager).pack(fill="x", padx=12, pady=2)
         for title, command in (
             ("▦   Projekti", None), ("▤   Memorija", self.open_memory), ("⌘   Alati", None)
         ):
@@ -315,7 +317,7 @@ class DesktopApp:
         self.card_values: dict[str, tk.Label] = {}
         for label, value, note in (
             ("SISTEM", "Provjera…", "Lokalni API"),
-            ("AI MODEL", "Ollama", "Odgovor čeka lokalni model"),
+            ("AI MODEL", "Provjera…", "Lokalni model"),
             ("ZADACI", "0", "Sačuvani planovi"),
         ):
             card = tk.Frame(cards, bg=PANEL, padx=16, pady=13)
@@ -328,6 +330,27 @@ class DesktopApp:
             self.card_values[label] = value_label
             tk.Label(card, text=note, bg=PANEL, fg=MUTED,
                      font=("Segoe UI", 8)).pack(anchor="w")
+
+        intelligence = ttk.Frame(main)
+        intelligence.pack(fill="x", pady=(0, 12))
+        core = tk.Frame(intelligence, bg=PANEL, padx=14, pady=10)
+        core.pack(side="left", fill="both", expand=True, padx=(0, 10))
+        tk.Label(core, text="AI CORE OVERVIEW", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w")
+        self.core_status = tk.Label(core, text="Provjeravam model…", bg=PANEL, fg=TEXT,
+                                    font=("Segoe UI Semibold", 11))
+        self.core_status.pack(anchor="w", pady=(7, 3))
+        tk.Label(core, text=f"Ollama · {settings.ollama_model}", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 8)).pack(anchor="w")
+
+        feed = tk.Frame(intelligence, bg=PANEL, padx=14, pady=10)
+        feed.pack(side="left", fill="both", expand=True)
+        tk.Label(feed, text="LIVE ACTIVITY", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI Semibold", 8)).pack(anchor="w")
+        self.activity_list = tk.Listbox(feed, height=3, bg=PANEL, fg=TEXT,
+                                        relief="flat", font=("Segoe UI", 8), activestyle="none")
+        self.activity_list.pack(fill="both", expand=True, pady=(5, 0))
+        self.activity_list.insert("end", "Čekam audit događaje…")
 
         task_header = ttk.Frame(main)
         task_header.pack(fill="x", pady=(0, 7))
@@ -436,6 +459,52 @@ class DesktopApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def refresh_dashboard(self) -> None:
+        def worker() -> None:
+            try:
+                with urlopen(f"{API_URL}/api/v1/system/status", timeout=5) as response:
+                    system = json.loads(response.read().decode("utf-8"))
+                with urlopen(f"{API_URL}/api/v1/activity", timeout=5) as response:
+                    activity = json.loads(response.read().decode("utf-8"))
+                error = None
+            except Exception as exc:  # noqa: BLE001 - dashboard shows service errors in place
+                system, activity, error = {}, [], str(exc)
+            self.root.after(0, lambda: self._show_dashboard(system, activity, error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_dashboard(
+        self, system: dict, activity: list[dict], error: str | None
+    ) -> None:
+        if error:
+            self.core_status.configure(text="API servis nije dostupan", fg="#ff7887")
+            return
+        provider = system.get("ollama", {})
+        if not provider.get("available"):
+            self.card_values["AI MODEL"].configure(text="Offline", fg="#ff7887")
+            self.core_status.configure(text="Ollama nije pokrenuta", fg="#ff7887")
+        elif not provider.get("model_installed"):
+            self.card_values["AI MODEL"].configure(text="Model nedostaje", fg="#e9bb70")
+            self.core_status.configure(text="Model nije preuzet u Ollama", fg="#e9bb70")
+        else:
+            self.card_values["AI MODEL"].configure(text="Online", fg=GREEN)
+            self.core_status.configure(text="Lokalni AI spreman", fg=GREEN)
+        self.activity_list.delete(0, "end")
+        labels = {
+            "task_created": "Novi task je sačuvan",
+            "approval_requested": "Zatražen je approval plana",
+            "approval_decided": "Donesena je approval odluka",
+            "memory_created": "Dodana je stavka u memoriju",
+            "memory_deleted": "Obrisana je stavka iz memorije",
+            "task_deleted": "Task je obrisan",
+        }
+        if not activity:
+            self.activity_list.insert("end", "Još nema aktivnosti.")
+        for event in activity:
+            title = labels.get(event["event_type"], "JARVIS aktivnost")
+            stamp = event["created_at"].replace("T", " ")[:16]
+            self.activity_list.insert("end", f"{title}  ·  {stamp}")
+
     def _show_tasks(self, tasks: list[dict], error: str | None) -> None:
         self.task_list.delete(0, "end")
         if error:
@@ -466,7 +535,9 @@ class DesktopApp:
         index = selection[0]
         if not hasattr(self, "tasks") or index >= len(self.tasks):
             return
-        task = self.tasks[index]
+        self.open_task_details(self.tasks[index])
+
+    def open_task_details(self, task: dict) -> None:
         window = tk.Toplevel(self.root)
         window.title("Pregled taska")
         window.configure(bg=BG)
@@ -564,6 +635,92 @@ class DesktopApp:
         self.task_list.focus_set()
         self.refresh_tasks()
 
+    def open_task_manager(self) -> None:
+        window = tk.Toplevel(self.root)
+        window.title("JARVIS · Zadaci")
+        window.geometry("760x560")
+        window.configure(bg=BG)
+        window.transient(self.root)
+        body = tk.Frame(window, bg=BG, padx=20, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Svi zadaci", bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 17)).pack(anchor="w")
+        tk.Label(body, text="Pregled planova i njihovog approval statusa.", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        list_frame = tk.Frame(body, bg=BG)
+        list_frame.pack(fill="both", expand=True)
+        scrollbar = tk.Scrollbar(list_frame)
+        scrollbar.pack(side="right", fill="y")
+        items = tk.Listbox(list_frame, bg=PANEL, fg=TEXT, selectbackground=ACCENT,
+                           relief="flat", font=("Segoe UI", 9), activestyle="none",
+                           yscrollcommand=scrollbar.set)
+        items.pack(side="left", fill="both", expand=True)
+        scrollbar.configure(command=items.yview)
+        manager = {"tasks": []}
+
+        def reload() -> None:
+            def worker() -> None:
+                try:
+                    tasks = get_tasks()
+                    error = None
+                except UpdateError as exc:
+                    tasks, error = [], str(exc)
+                self.root.after(0, lambda: show(tasks, error))
+
+            def show(tasks: list[dict], error: str | None) -> None:
+                items.delete(0, "end")
+                manager["tasks"] = tasks
+                if error:
+                    items.insert("end", error)
+                elif not tasks:
+                    items.insert("end", "Još nema zadataka.")
+                else:
+                    for task in tasks:
+                        status = task["status"].replace("_", " ").upper()
+                        items.insert("end", f"{status}  ·  {task['description'][:160]}")
+                self.refresh_tasks()
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def selected() -> dict | None:
+            selection = items.curselection()
+            if not selection or selection[0] >= len(manager["tasks"]):
+                return None
+            return manager["tasks"][selection[0]]
+
+        controls = tk.Frame(body, bg=BG)
+        controls.pack(fill="x", pady=(12, 0))
+        ttk.Button(controls, text="Pregled plana", command=lambda: self._manager_open(selected())).pack(side="left")
+        ttk.Button(controls, text="Obriši", command=lambda: self._manager_delete(selected(), reload)).pack(side="left", padx=8)
+        ttk.Button(controls, text="＋ Novi task", command=lambda: self.new_task(reload)).pack(side="left")
+        ttk.Button(controls, text="Osvježi", command=reload).pack(side="right", padx=(0, 8))
+        ttk.Button(controls, text="Zatvori", command=window.destroy).pack(side="right")
+        items.bind("<Double-Button-1>", lambda _event: self._manager_open(selected()))
+        reload()
+
+    def _manager_open(self, task: dict | None) -> None:
+        if task:
+            self.open_task_details(task)
+
+    def _manager_delete(self, task: dict | None, on_done) -> None:
+        if not task:
+            return
+        if not messagebox.askyesno(
+            "Obrisati task?", f"Obrisati task i njegove approval zapise?\n\n{task['description']}",
+            parent=self.root,
+        ):
+            return
+
+        def worker() -> None:
+            try:
+                remove_task(task["id"])
+                error = None
+            except UpdateError as exc:
+                error = str(exc)
+            self.root.after(0, lambda: (self.status.set(error or "Task obrisan."), on_done()))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def delete_selected_task(self) -> None:
         selection = self.task_list.curselection()
         if not selection or not hasattr(self, "tasks") or selection[0] >= len(self.tasks):
@@ -585,7 +742,7 @@ class DesktopApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def new_task(self) -> None:
+    def new_task(self, on_done=None) -> None:
         description = simpledialog.askstring(
             "Novi task", "Šta želiš da JARVIS isplanira?", parent=self.root
         )
@@ -599,13 +756,15 @@ class DesktopApp:
                 message = f"Task je sačuvan kao plan ({task['status']}); nije izvršen."
             except UpdateError as exc:
                 message = str(exc)
-            self.root.after(0, lambda: self._task_created(message))
+            self.root.after(0, lambda: self._task_created(message, on_done))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _task_created(self, message: str) -> None:
+    def _task_created(self, message: str, on_done=None) -> None:
         self.status.set(message)
         self.refresh_tasks()
+        if on_done:
+            on_done()
 
     def open_memory(self) -> None:
         window = tk.Toplevel(self.root)

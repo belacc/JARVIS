@@ -18,7 +18,7 @@
 
 ## Verification
 
-- Python 3.11.9: `pytest` passed (14 tests); Ruff passed.
+- Python 3.11.9: `pytest` passed (15 tests); Ruff passed.
 - PyInstaller folder build and Inno Setup installer build passed.
 - Installed executable health endpoint returned `{"status":"ok","service":"jarvis-api"}`.
 
@@ -33,11 +33,13 @@ five minutes. The installer is per-user and does not need administrator access.
 ## Desktop dashboard
 
 - Dashboard displays API availability and the saved-task count.
+- Dashboard checks Ollama and selected-model availability and shows recent audit activity.
 - Tasks can be created and listed from the desktop app through the local API.
 - Task creation generates a structured local-model plan and stores it; it does
   not execute actions.
 - Users can review plans, request approval, and record approval or rejection.
 - Users can delete a selected task and its approval rows; deletion is audited.
+- Task manager can browse all persisted tasks, inspect plans, and remove tasks.
 - Approval currently confirms the plan snapshot only; tool execution remains
   disabled.
 - Project workspace permissions and automatic project-file context are not

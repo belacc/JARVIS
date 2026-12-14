@@ -36,6 +36,8 @@ record plan approvals, and save user-confirmed preferences or project notes.
 Saved memory is included as reference context in chat and can be inspected or
 deleted from the Memory screen. Approving a plan does not execute tools yet.
 Tasks can be deleted from the dashboard after confirmation.
+The Command Center checks whether Ollama and the selected model are available,
+and shows recent audit activity for tasks, approvals, and memory changes.
 
 Open http://127.0.0.1:8000/docs
 

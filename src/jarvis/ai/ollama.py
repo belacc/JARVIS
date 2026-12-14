@@ -80,3 +80,18 @@ class OllamaClient:
             raise OllamaError(
                 "Could not generate a validated plan. Check Ollama and the selected model."
             ) from exc
+
+    async def health(self) -> dict[str, object]:
+        try:
+            async with httpx.AsyncClient(timeout=3) as client:
+                response = await client.get(f"{self.base_url}/api/tags")
+                response.raise_for_status()
+                models = response.json().get("models", [])
+            installed = [item.get("name", "") for item in models]
+            model_available = any(
+                name == self.model or name.split(":", maxsplit=1)[0] == self.model.split(":", maxsplit=1)[0]
+                for name in installed
+            )
+            return {"available": True, "model": self.model, "model_installed": model_available}
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return {"available": False, "model": self.model, "model_installed": False}

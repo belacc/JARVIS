@@ -39,6 +39,20 @@ app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 async def health():
     return {"status": "ok", "service": "jarvis-api"}
 
+@app.get("/api/v1/system/status")
+async def system_status():
+    return {"api": "online", "ollama": await ollama.health()}
+
+@app.get("/api/v1/activity")
+def recent_activity(session: Session = Depends(get_session)):
+    events = session.exec(
+        select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(8)
+    ).all()
+    return [
+        {"id": event.id, "event_type": event.event_type, "created_at": event.created_at}
+        for event in events
+    ]
+
 @app.post("/api/v1/chat", response_model=ChatResponse)
 async def chat(body: ChatRequest, session: Session = Depends(get_session)):
     memories = session.exec(select(Memory).order_by(Memory.created_at.desc()).limit(20)).all()

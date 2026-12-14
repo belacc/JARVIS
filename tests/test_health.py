@@ -126,3 +126,21 @@ def test_deleting_task_removes_approvals_and_keeps_audit(isolated_database):
     with Session(isolated_database) as session:
         event_types = {event.event_type for event in session.exec(select(AuditEvent)).all()}
     assert "task_deleted" in event_types
+
+
+def test_dashboard_status_and_activity_are_real(monkeypatch):
+    import jarvis.api.main as api
+
+    async def fake_health() -> dict[str, object]:
+        return {"available": True, "model": "test-model", "model_installed": True}
+
+    monkeypatch.setattr(api.ollama, "health", fake_health)
+    with TestClient(app) as client:
+        task = client.post("/api/v1/tasks", json={
+            "description": "Dashboard task", "plan": ["Check"]
+        })
+        assert task.status_code == 200
+        status = client.get("/api/v1/system/status")
+        activity = client.get("/api/v1/activity")
+    assert status.json()["ollama"]["model_installed"] is True
+    assert activity.json()[0]["event_type"] == "task_created"

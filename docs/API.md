@@ -7,6 +7,8 @@
   validated plan and returns `503` if the model is unavailable.
 - `GET /api/v1/tasks` — list tasks, newest first.
 - `DELETE /api/v1/tasks/{task_id}` — delete a task and its approval records.
+- `GET /api/v1/system/status` — report local API and Ollama/model availability.
+- `GET /api/v1/activity` — return recent audit event types and timestamps.
 - `GET /api/v1/tasks/{task_id}/approvals` — list approval records for a task.
 - `POST /api/v1/tasks/{task_id}/request-approval` — snapshot a plan for approval.
 - `POST /api/v1/approvals/{approval_id}/decision` — approve or reject once.

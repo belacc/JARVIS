@@ -7,7 +7,7 @@
 - [ ] M4: orchestration, execution, verification, and cancellation
 - [~] M5: approved persistent memory implemented; project context workspaces pending
 - [ ] M6: restricted Windows tools and isolated execution
-- [ ] M7: desktop dashboard and task management
+- [~] M7: desktop dashboard, live system/activity status, and task management
 - [ ] M8: secure cloud gateway
 - [ ] M9: messaging and voice integrations
 - [ ] M10: public SDK and plugin ecosystem
