@@ -108,6 +108,20 @@ def remove_task(task_id: str) -> None:
         raise UpdateError("Task nije obrisan.") from exc
 
 
+def cancel_task(task_id: str) -> dict:
+    request = Request(f"{API_URL}/api/v1/tasks/{task_id}/cancel", method="POST")
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        detail = getattr(exc, "read", lambda: b"")()
+        try:
+            message = json.loads(detail.decode("utf-8")).get("detail", "Task nije otkazan.")
+        except (ValueError, AttributeError):
+            message = "Task nije otkazan."
+        raise UpdateError(message) from exc
+
+
 def get_task_approvals(task_id: str) -> list[dict]:
     try:
         with urlopen(f"{API_URL}/api/v1/tasks/{task_id}/approvals", timeout=5) as response:
@@ -550,6 +564,7 @@ class DesktopApp:
             "project_created": "Dodan je projektni folder",
             "project_selected": "Promijenjen je aktivni projekat",
             "project_deleted": "Uklonjen je projektni folder",
+            "task_cancelled": "Task je otkazan",
         }
         if not activity:
             self.activity_list.insert("end", "Još nema aktivnosti.")
@@ -574,6 +589,7 @@ class DesktopApp:
             "awaiting_approval": "ČEKA ODOBRENJE", "approved": "ODOBREN",
             "executing": "IZVRŠAVA SE", "verifying": "PROVJERAVA SE",
             "rejected": "ODBIJEN", "completed": "ZAVRŠEN", "failed": "GREŠKA",
+            "cancelled": "OTKAZAN",
         }
         for task in tasks[:3]:
             description = task["description"].replace("\n", " ")
@@ -621,6 +637,13 @@ class DesktopApp:
         if task["status"] == "awaiting_approval":
             ttk.Button(controls, text="Učitaj odluku",
                        command=lambda: self._load_pending_approval(task, window)).pack(side="left")
+        if task["status"] not in {
+            "executing", "verifying", "completed", "failed", "rejected", "cancelled",
+        }:
+            ttk.Button(
+                controls, text="Otkaži task",
+                command=lambda: self._cancel_task(task, window, window.destroy),
+            ).pack(side="left", padx=(8, 0))
         ttk.Button(controls, text="Zatvori", command=window.destroy).pack(side="right")
 
     def _request_approval(self, task: dict, window: tk.Toplevel) -> None:
@@ -745,6 +768,7 @@ class DesktopApp:
         controls.pack(fill="x", pady=(12, 0))
         ttk.Button(controls, text="Pregled plana", command=lambda: self._manager_open(selected())).pack(side="left")
         ttk.Button(controls, text="Obriši", command=lambda: self._manager_delete(selected(), reload)).pack(side="left", padx=8)
+        ttk.Button(controls, text="Otkaži", command=lambda: self._manager_cancel(selected(), reload)).pack(side="left")
         ttk.Button(controls, text="＋ Novi task", command=lambda: self.new_task(reload)).pack(side="left")
         ttk.Button(controls, text="Osvježi", command=reload).pack(side="right", padx=(0, 8))
         ttk.Button(controls, text="Zatvori", command=window.destroy).pack(side="right")
@@ -754,6 +778,41 @@ class DesktopApp:
     def _manager_open(self, task: dict | None) -> None:
         if task:
             self.open_task_details(task)
+
+    def _manager_cancel(self, task: dict | None, on_done) -> None:
+        if task:
+            self._cancel_task(task, self.root, on_done)
+
+    def _cancel_task(self, task: dict, parent, on_done=None) -> None:
+        if task["status"] in {
+            "executing", "verifying", "completed", "failed", "rejected", "cancelled",
+        }:
+            self.status.set("Ovaj task se ne može otkazati u trenutnom statusu.")
+            return
+        if not messagebox.askyesno(
+            "Otkazati task?",
+            "Otkazati plan i zatvoriti sve otvorene approval zahtjeve?\n\n"
+            "Task ostaje u historiji, a alati se ne izvršavaju.",
+            parent=parent,
+        ):
+            return
+
+        def worker() -> None:
+            try:
+                cancel_task(task["id"])
+                result = "Task je otkazan."
+            except UpdateError as exc:
+                result = str(exc)
+
+            def finish() -> None:
+                self.status.set(result)
+                self.refresh_tasks()
+                if on_done:
+                    on_done()
+
+            self.root.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _manager_delete(self, task: dict | None, on_done) -> None:
         if not task:

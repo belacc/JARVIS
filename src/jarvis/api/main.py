@@ -239,6 +239,40 @@ def delete_task(task_id: str, session: Session = Depends(get_session)):
     session.commit()
     return {"status": "deleted"}
 
+@app.post("/api/v1/tasks/{task_id}/cancel", response_model=TaskRead)
+def cancel_task(task_id: str, session: Session = Depends(get_session)):
+    task = session.get(Task, task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.status in {
+        TaskStatus.completed, TaskStatus.failed, TaskStatus.rejected, TaskStatus.cancelled,
+    }:
+        raise HTTPException(status_code=409, detail="Task is already in a final state")
+    if task.status in {TaskStatus.executing, TaskStatus.verifying}:
+        raise HTTPException(
+            status_code=409,
+            detail="Cancellation of an executing task requires an execution worker",
+        )
+
+    pending = session.exec(
+        select(Approval).where(Approval.task_id == task_id, Approval.status == "pending")
+    ).all()
+    now = datetime.now(UTC)
+    for approval in pending:
+        approval.status = "cancelled"
+        approval.decided_at = now
+        session.add(approval)
+    task.status = TaskStatus.cancelled
+    task.updated_at = now
+    session.add(task)
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="task_cancelled", task_id=task_id,
+        details={"cancelled_approvals": len(pending)},
+    ))
+    session.commit()
+    session.refresh(task)
+    return task
+
 @app.post("/api/v1/tasks/{task_id}/request-approval", response_model=ApprovalRead)
 def request_approval(task_id: str, session: Session = Depends(get_session)):
     task = session.get(Task, task_id)

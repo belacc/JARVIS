@@ -20,6 +20,7 @@ class TaskStatus(str, Enum):
     rejected = "rejected"
     completed = "completed"
     failed = "failed"
+    cancelled = "cancelled"
 
 class Task(SQLModel, table=True):
     id: str = Field(primary_key=True)

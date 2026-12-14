@@ -12,5 +12,5 @@ ignores binary files, limits each file to 32 KB, and stops after 20 files or
 content in the model prompt; this prompt guidance is not a hard security boundary.
 
 Still required before real execution: authenticated transport, secret storage,
-per-project permissions, prompt-injection handling, resource limits,
-cancellation, and independently validated tool handlers.
+finer per-project permissions, robust prompt-injection defenses, resource limits,
+running-operation cancellation, and independently validated tool handlers.

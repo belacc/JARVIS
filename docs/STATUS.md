@@ -8,6 +8,8 @@
 - M2 provider interface and model router, with Ollama as the initial provider.
 - M3 structured local-model plan generation and validation; task approval
   requests, decisions, and audit trail are available in the desktop UI.
+- M4 task cancellation for non-executing tasks, including pending approval
+  closure and audit events.
 - M5 approved persistent preference/project-context memory with list, delete,
   audit events, and bounded chat context injection.
 - M5 selected project folders with explicit consent, bounded read-only source
@@ -20,7 +22,7 @@
 
 ## Verification
 
-- Python 3.11.9: `pytest` passed (19 tests); Ruff passed.
+- Python 3.11.9: `pytest` passed (20 tests); Ruff passed.
 - PyInstaller folder build and Inno Setup installer build passed.
 - Installed executable health endpoint returned `{"status":"ok","service":"jarvis-api"}`.
 

@@ -144,3 +144,27 @@ def test_dashboard_status_and_activity_are_real(monkeypatch):
         activity = client.get("/api/v1/activity")
     assert status.json()["ollama"]["model_installed"] is True
     assert activity.json()[0]["event_type"] == "task_created"
+
+
+def test_cancelling_task_closes_pending_approval_and_is_audited(isolated_database):
+    from jarvis.models import Approval, Task
+
+    with TestClient(app) as client:
+        created = client.post("/api/v1/tasks", json={
+            "description": "Cancel this plan", "plan": ["Review only"],
+        })
+        task_id = created.json()["id"]
+        approval = client.post(f"/api/v1/tasks/{task_id}/request-approval").json()
+        cancelled = client.post(f"/api/v1/tasks/{task_id}/cancel")
+        duplicate = client.post(f"/api/v1/tasks/{task_id}/cancel")
+        approvals = client.get(f"/api/v1/tasks/{task_id}/approvals")
+
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    assert duplicate.status_code == 409
+    assert approvals.json()[0]["status"] == "cancelled"
+    with Session(isolated_database) as session:
+        assert session.get(Task, task_id).status.value == "cancelled"
+        assert session.get(Approval, approval["id"]).decided_at is not None
+        event_types = {event.event_type for event in session.exec(select(AuditEvent)).all()}
+    assert "task_cancelled" in event_types
