@@ -12,7 +12,7 @@ import threading
 import tkinter as tk
 import traceback
 from pathlib import Path
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from urllib.request import Request, urlopen
 
 from jarvis.build_info import BUILD_TAG
@@ -168,6 +168,50 @@ def remove_memory(memory_id: str) -> None:
         raise UpdateError("Memorija nije obrisana.") from exc
 
 
+def get_projects() -> list[dict]:
+    try:
+        with urlopen(f"{API_URL}/api/v1/projects", timeout=5) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Projekti trenutno nisu dostupni.") from exc
+
+
+def add_project(path: str) -> dict:
+    payload = json.dumps({"path": path, "consent_confirmed": True}).encode("utf-8")
+    request = Request(
+        f"{API_URL}/api/v1/projects", data=payload,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        detail = getattr(exc, "read", lambda: b"")()
+        try:
+            message = json.loads(detail.decode("utf-8")).get("detail", "Folder nije dodan.")
+        except (ValueError, AttributeError):
+            message = "Folder nije dodan."
+        raise UpdateError(message) from exc
+
+
+def select_project(project_id: str) -> dict:
+    request = Request(f"{API_URL}/api/v1/projects/{project_id}/select", method="POST")
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise UpdateError("Aktivni projekat nije promijenjen.") from exc
+
+
+def remove_project(project_id: str) -> None:
+    request = Request(f"{API_URL}/api/v1/projects/{project_id}", method="DELETE")
+    try:
+        with urlopen(request, timeout=10):
+            return
+    except Exception as exc:
+        raise UpdateError("Projekat nije uklonjen.") from exc
+
+
 def start_local_api() -> None:
     global API_START_ERROR
     try:
@@ -239,7 +283,7 @@ class DesktopApp:
         self._build_layout()
         self.root.after(1400, self.check_api)
         self.root.after(1600, self.refresh_tasks)
-        self.root.after(1800, self.refresh_dashboard)
+        self.root.after(1800, self._periodic_dashboard_refresh)
         self.root.after(2500, self.check_update)
         self.root.after(300_000, self._periodic_check)
 
@@ -278,7 +322,9 @@ class DesktopApp:
         ttk.Button(nav, text="◷   Zadaci", style="Nav.TButton",
                    command=self.open_task_manager).pack(fill="x", padx=12, pady=2)
         for title, command in (
-            ("▦   Projekti", None), ("▤   Memorija", self.open_memory), ("⌘   Alati", None)
+            ("▦   Projekti", self.open_projects),
+            ("▤   Memorija", self.open_memory),
+            ("⌘   Alati", None),
         ):
             if command is None:
                 ttk.Button(nav, text=title, style="Nav.TButton", state="disabled").pack(
@@ -473,6 +519,10 @@ class DesktopApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _periodic_dashboard_refresh(self) -> None:
+        self.refresh_dashboard()
+        self.root.after(15_000, self._periodic_dashboard_refresh)
+
     def _show_dashboard(
         self, system: dict, activity: list[dict], error: str | None
     ) -> None:
@@ -497,6 +547,9 @@ class DesktopApp:
             "memory_created": "Dodana je stavka u memoriju",
             "memory_deleted": "Obrisana je stavka iz memorije",
             "task_deleted": "Task je obrisan",
+            "project_created": "Dodan je projektni folder",
+            "project_selected": "Promijenjen je aktivni projekat",
+            "project_deleted": "Uklonjen je projektni folder",
         }
         if not activity:
             self.activity_list.insert("end", "Još nema aktivnosti.")
@@ -877,6 +930,134 @@ class DesktopApp:
     def _memory_changed(self, items: tk.Listbox, error: str | None) -> None:
         self.status.set(error or "Memorija ažurirana.")
         self.refresh_memory(items)
+
+    def open_projects(self) -> None:
+        window = tk.Toplevel(self.root)
+        window.title("JARVIS · Projekti")
+        window.geometry("760x530")
+        window.configure(bg=BG)
+        window.transient(self.root)
+        body = tk.Frame(window, bg=BG, padx=20, pady=18)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="Projektni kontekst", bg=BG, fg=TEXT,
+                 font=("Segoe UI Semibold", 17)).pack(anchor="w")
+        tk.Label(
+            body,
+            text=("Dodaj folder koji JARVIS smije čitati kao kontekst. "
+                  "Tekstualne i izvorne datoteke ostaju neizmijenjene."),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=690, justify="left",
+        ).pack(anchor="w", pady=(4, 12))
+        list_frame = tk.Frame(body, bg=BG)
+        list_frame.pack(fill="both", expand=True)
+        scrollbar = tk.Scrollbar(list_frame)
+        scrollbar.pack(side="right", fill="y")
+        items = tk.Listbox(
+            list_frame, bg=PANEL, fg=TEXT, selectbackground=ACCENT, relief="flat",
+            font=("Segoe UI", 9), activestyle="none", yscrollcommand=scrollbar.set,
+        )
+        items.pack(side="left", fill="both", expand=True)
+        scrollbar.configure(command=items.yview)
+        manager: dict[str, list[dict]] = {"projects": []}
+
+        def reload() -> None:
+            def worker() -> None:
+                try:
+                    projects = get_projects()
+                    error = None
+                except UpdateError as exc:
+                    projects, error = [], str(exc)
+                self.root.after(0, lambda: show(projects, error))
+
+            def show(projects: list[dict], error: str | None) -> None:
+                if not items.winfo_exists():
+                    return
+                items.delete(0, "end")
+                manager["projects"] = projects
+                if error:
+                    items.insert("end", error)
+                elif not projects:
+                    items.insert("end", "Još nema registrovanih projektnih foldera.")
+                else:
+                    for project in projects:
+                        marker = "● AKTIVAN" if project["selected"] else "○"
+                        items.insert("end", f"{marker}  {project['name']}  ·  {project['root_path']}")
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def selected() -> dict | None:
+            selection = items.curselection()
+            if not selection or selection[0] >= len(manager["projects"]):
+                return None
+            return manager["projects"][selection[0]]
+
+        def choose_folder() -> None:
+            path = filedialog.askdirectory(
+                parent=window, title="Odaberi projekat", mustexist=True,
+            )
+            if not path:
+                return
+            if not messagebox.askyesno(
+                "Dozvoli projektni kontekst?",
+                "JARVIS će čitati ograničen broj tekstualnih i izvornih datoteka iz ovog "
+                "foldera tokom razgovora. Neće mijenjati datoteke. Nastaviti?",
+                parent=window,
+            ):
+                return
+
+            def worker() -> None:
+                try:
+                    project = add_project(path)
+                    error = f"Aktivni projekat: {project['name']}"
+                except UpdateError as exc:
+                    error = str(exc)
+                self.root.after(0, lambda: (self.status.set(error), reload()))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def activate() -> None:
+            project = selected()
+            if not project:
+                return
+
+            def worker() -> None:
+                try:
+                    result = select_project(project["id"])
+                    error = f"Aktivni projekat: {result['name']}"
+                except UpdateError as exc:
+                    error = str(exc)
+                self.root.after(0, lambda: (self.status.set(error), reload()))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def remove() -> None:
+            project = selected()
+            if not project:
+                return
+            if not messagebox.askyesno(
+                "Ukloniti projekat?",
+                f"Ukloniti {project['name']} iz JARVIS-a? Datoteke i folder ostaju na disku.",
+                parent=window,
+            ):
+                return
+
+            def worker() -> None:
+                try:
+                    remove_project(project["id"])
+                    error = "Projektni folder je uklonjen iz JARVIS-a."
+                except UpdateError as exc:
+                    error = str(exc)
+                self.root.after(0, lambda: (self.status.set(error), reload()))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        controls = tk.Frame(body, bg=BG)
+        controls.pack(fill="x", pady=(12, 0))
+        ttk.Button(controls, text="＋ Dodaj folder", command=choose_folder).pack(side="left")
+        ttk.Button(controls, text="Postavi aktivni", command=activate).pack(side="left", padx=8)
+        ttk.Button(controls, text="Ukloni", command=remove).pack(side="left")
+        ttk.Button(controls, text="Osvježi", command=reload).pack(side="right", padx=(0, 8))
+        ttk.Button(controls, text="Zatvori", command=window.destroy).pack(side="right")
+        reload()
 
     def _periodic_check(self) -> None:
         self.check_update()

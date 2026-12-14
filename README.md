@@ -36,6 +36,9 @@ record plan approvals, and save user-confirmed preferences or project notes.
 Saved memory is included as reference context in chat and can be inspected or
 deleted from the Memory screen. Approving a plan does not execute tools yet.
 Tasks can be deleted from the dashboard after confirmation.
+The Projects screen can register one user-selected folder as the active chat
+context. JARVIS reads a bounded set of text and source files without changing
+them; selected file content is treated as untrusted reference data.
 The Command Center checks whether Ollama and the selected model are available,
 and shows recent audit activity for tasks, approvals, and memory changes.
 

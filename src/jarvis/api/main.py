@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -12,7 +14,8 @@ from jarvis.ai.ollama import OllamaClient, OllamaError
 from jarvis.ai.router import ModelRouter
 from jarvis.config import settings
 from jarvis.db import create_db_and_tables, get_session
-from jarvis.models import Approval, AuditEvent, Memory, Task, TaskStatus
+from jarvis.models import Approval, AuditEvent, Memory, Project, Task, TaskStatus
+from jarvis.project_context import ProjectContextReader
 from jarvis.schemas import (
     ApprovalDecision,
     ApprovalRead,
@@ -20,6 +23,8 @@ from jarvis.schemas import (
     ChatResponse,
     MemoryCreate,
     MemoryRead,
+    ProjectCreate,
+    ProjectRead,
     TaskCreate,
     TaskRead,
 )
@@ -27,6 +32,7 @@ from jarvis.schemas import (
 ollama = OllamaClient()
 model_router = ModelRouter({ollama.name: ollama}, default_provider=ollama.name)
 planner = Planner()
+project_context_reader = ProjectContextReader()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -56,11 +62,25 @@ def recent_activity(session: Session = Depends(get_session)):
 @app.post("/api/v1/chat", response_model=ChatResponse)
 async def chat(body: ChatRequest, session: Session = Depends(get_session)):
     memories = session.exec(select(Memory).order_by(Memory.created_at.desc()).limit(20)).all()
-    memory_context = "\n".join(
-        f"[{item.category}] {item.content}" for item in memories
-    )[:8000]
+    context_sections = []
+    if memories:
+        memory_context = "\n".join(
+            f"[{item.category}] {item.content}" for item in memories
+        )[:8000]
+        context_sections.append("Saved memory:\n" + memory_context)
+    project = session.exec(select(Project).where(Project.selected.is_(True))).first()
+    if project:
+        try:
+            project_context = await asyncio.to_thread(
+                project_context_reader.read, project.root_path
+            )
+        except (OSError, RuntimeError):
+            project_context = ""
+        if project_context:
+            context_sections.append("Selected project context:\n" + project_context)
+    context = "\n\n".join(context_sections)
     try:
-        reply = await model_router.chat(body.message, context=memory_context or None)
+        reply = await model_router.chat(body.message, context=context or None)
     except OllamaError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return ChatResponse(reply=reply, model=model_router.get().model)
@@ -95,6 +115,71 @@ def delete_memory(memory_id: str, session: Session = Depends(get_session)):
         details={"memory_id": memory.id, "category": memory.category},
     ))
     session.delete(memory)
+    session.commit()
+    return {"status": "deleted"}
+
+@app.get("/api/v1/projects", response_model=list[ProjectRead])
+def list_projects(session: Session = Depends(get_session)):
+    return session.exec(select(Project).order_by(Project.created_at.desc())).all()
+
+@app.post("/api/v1/projects", response_model=ProjectRead, status_code=201)
+def create_project(body: ProjectCreate, session: Session = Depends(get_session)):
+    if not body.consent_confirmed:
+        raise HTTPException(status_code=400, detail="Explicit folder access confirmation is required")
+    try:
+        root = Path(body.path).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=422, detail="Project folder does not exist") from exc
+    if not root.is_dir():
+        raise HTTPException(status_code=422, detail="Project path must be a folder")
+    existing = session.exec(select(Project).where(Project.root_path == str(root))).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Project folder is already registered")
+
+    projects = session.exec(select(Project)).all()
+    for project in projects:
+        project.selected = False
+        session.add(project)
+    project = Project(
+        id=str(uuid4()), name=(body.name or "").strip() or root.name or str(root),
+        root_path=str(root), selected=True,
+    )
+    session.add(project)
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="project_created",
+        details={"project_id": project.id, "name": project.name},
+    ))
+    session.commit()
+    session.refresh(project)
+    return project
+
+@app.post("/api/v1/projects/{project_id}/select", response_model=ProjectRead)
+def select_project(project_id: str, session: Session = Depends(get_session)):
+    project = session.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    projects = session.exec(select(Project)).all()
+    for item in projects:
+        item.selected = item.id == project_id
+        session.add(item)
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="project_selected",
+        details={"project_id": project_id, "name": project.name},
+    ))
+    session.commit()
+    session.refresh(project)
+    return project
+
+@app.delete("/api/v1/projects/{project_id}")
+def delete_project(project_id: str, session: Session = Depends(get_session)):
+    project = session.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    session.add(AuditEvent(
+        id=str(uuid4()), event_type="project_deleted",
+        details={"project_id": project.id, "name": project.name},
+    ))
+    session.delete(project)
     session.commit()
     return {"status": "deleted"}
 

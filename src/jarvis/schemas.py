@@ -25,6 +25,18 @@ class MemoryRead(BaseModel):
     content: str
     created_at: datetime
 
+class ProjectCreate(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    name: str | None = Field(default=None, max_length=120)
+    consent_confirmed: bool
+
+class ProjectRead(BaseModel):
+    id: str
+    name: str
+    root_path: str
+    selected: bool
+    created_at: datetime
+
 class TaskCreate(BaseModel):
     description: str = Field(min_length=1, max_length=4000)
     plan: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(

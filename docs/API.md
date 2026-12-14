@@ -15,6 +15,11 @@
 - `GET /api/v1/memory` — list up to 100 saved memory entries.
 - `POST /api/v1/memory` — save a user-confirmed preference or project context.
 - `DELETE /api/v1/memory/{memory_id}` — delete a saved memory entry.
+- `GET /api/v1/projects` — list registered project folders.
+- `POST /api/v1/projects` — register a folder after explicit consent.
+- `POST /api/v1/projects/{project_id}/select` — select the folder whose bounded
+  text/source context is included in chat.
+- `DELETE /api/v1/projects/{project_id}` — remove a folder registration.
 
 Approval records do not start tool execution; execution is not yet enabled.
 

@@ -52,3 +52,10 @@ class Memory(SQLModel, table=True):
     category: str = Field(index=True)
     content: str
     created_at: datetime = Field(default_factory=utc_now, index=True)
+
+class Project(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    name: str
+    root_path: str = Field(index=True, unique=True)
+    selected: bool = Field(default=False, index=True)
+    created_at: datetime = Field(default_factory=utc_now, index=True)

@@ -10,6 +10,8 @@
   requests, decisions, and audit trail are available in the desktop UI.
 - M5 approved persistent preference/project-context memory with list, delete,
   audit events, and bounded chat context injection.
+- M5 selected project folders with explicit consent, bounded read-only source
+  context, active-project selection, and audit events.
 
 ## Known limitations
 
@@ -18,7 +20,7 @@
 
 ## Verification
 
-- Python 3.11.9: `pytest` passed (15 tests); Ruff passed.
+- Python 3.11.9: `pytest` passed (19 tests); Ruff passed.
 - PyInstaller folder build and Inno Setup installer build passed.
 - Installed executable health endpoint returned `{"status":"ok","service":"jarvis-api"}`.
 
@@ -34,6 +36,8 @@ five minutes. The installer is per-user and does not need administrator access.
 
 - Dashboard displays API availability and the saved-task count.
 - Dashboard checks Ollama and selected-model availability and shows recent audit activity.
+- Projects screen registers an explicitly selected folder and limits chat context
+  to a bounded set of text/source files.
 - Tasks can be created and listed from the desktop app through the local API.
 - Task creation generates a structured local-model plan and stores it; it does
   not execute actions.
@@ -42,10 +46,10 @@ five minutes. The installer is per-user and does not need administrator access.
 - Task manager can browse all persisted tasks, inspect plans, and remove tasks.
 - Approval currently confirms the plan snapshot only; tool execution remains
   disabled.
-- Project workspace permissions and automatic project-file context are not
-  implemented; memory entries must be added manually.
+- Per-project permission rules beyond the selected-folder read-only context are
+  pending; memory entries must be added manually.
 - Local API startup errors are logged under `%LOCALAPPDATA%\JARVIS\logs`.
-- Project and tools navigation remain disabled until implemented.
+- Tools navigation remains disabled until registered tools are implemented.
 - Memory navigation now opens the manager; users can explicitly save, inspect,
   and delete memory entries.
 - Automated update checks are disabled for development builds so they do not
